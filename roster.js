@@ -272,49 +272,56 @@ function analyse(data, deptId, other = []) {
 let A = null, OTHER = [];   // current analysis, other-department assignments
 async function refreshAnalysis() { OTHER = await otherDeptData(); A = analyse(S.data, S.deptId, OTHER) }
 
+const hueOf = id => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360 };
+const initials = n => String(n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const avatar = (id, name) => `<i class="av" style="--h:${hueOf(id)}">${esc(initials(name))}</i>`;
+
 function chipHtml(a, i, combinedWith) {
   const cls = ['chip'];
   if (S.find) cls.push(a.staff_id === S.find ? 'hl' : 'dim');
   if (S.swapSel && S.swapSel.t === 'a' && S.swapSel.i === i) cls.push('sel');
   const lk = combinedWith ? `<i class="lk" title="Combined post: also on ${esc(combinedWith)} (counted as one duty)">${ICON.link}</i>` : '';
-  return `<span class="${cls.join(' ')}" data-a="${i}" data-s="${a.staff_id}">${esc(staffName(a.staff_id))}${a.timing_note ? `<small>${esc(a.timing_note)}</small>` : ''}${lk}</span>`;
+  const nm = staffName(a.staff_id);
+  return `<span class="${cls.join(' ')}" data-a="${i}" data-s="${a.staff_id}">${avatar(a.staff_id, nm)}<span class="tx"><b>${esc(nm)}</b>${a.timing_note ? `<small>${esc(a.timing_note)}</small>` : ''}</span>${lk}</span>`;
 }
 function benchChipHtml(b, i) {
   const cls = ['chip', 'bench'];
   if (S.find) cls.push(b.staff_id === S.find ? 'hl' : 'dim');
   if (S.swapSel && S.swapSel.t === 'b' && S.swapSel.i === i) cls.push('sel');
-  return `<span class="${cls.join(' ')}" data-b="${i}" data-s="${b.staff_id}" title="${esc(b.reason || 'Benched')}">${esc(staffName(b.staff_id))}${b.reason ? `<small>${esc(b.reason)}</small>` : ''}</span>`;
+  const nm = staffName(b.staff_id);
+  return `<span class="${cls.join(' ')}" data-b="${i}" data-s="${b.staff_id}" title="${esc(b.reason || 'Benched')}">${avatar(b.staff_id, nm)}<span class="tx"><b>${esc(nm)}</b>${b.reason ? `<small>${esc(b.reason)}</small>` : ''}</span></span>`;
 }
 
 function renderGrid() {
   const d = dept(), wrap = $('gridScroll');
   if (!d) { wrap.innerHTML = '<div class="empty">No departments yet.' + (S.admin ? ' Add one in Settings.' : '') + '</div>'; return }
   const v = curVer();
-  if (!v) { wrap.innerHTML = `<div class="empty">No roster published for ${esc(d.name)} yet.${S.admin ? '<br><br><button class="btn pri" onclick="startEdit()">Create the first roster</button>' : ''}</div>`; return }
-  const shifts = shiftsOf(d.id), cols = columns(d.id), showBench = S.editing || S.data.bench.length > 0, tw = todayWd();
-  const st = s => `style="background:${esc(s.color)}"`;
-  let h = '<table class="grid" id="grid"><thead><tr class="r1"><th class="day" rowspan="3">Day</th>';
-  shifts.forEach(s => { const n = postsOf(s.id).length; if (n) h += `<th colspan="${n}" ${st(s)}>${esc(s.name)}</th>` });
-  h += '<th class="offh" rowspan="3">Day off</th>' + (showBench ? '<th class="benchh" rowspan="3" title="Temporarily benched (leave, training…)">Bench</th>' : '') + '</tr><tr class="r2">';
-  shifts.forEach(s => { const n = postsOf(s.id).length; if (n) h += `<th colspan="${n}" ${st(s)}>${esc(s.time_label || '')}</th>` });
+  if (!v) { wrap.innerHTML = `<div class="empty">No roster published for ${esc(d.name)} yet.${S.admin ? '<br><br><button class="btn pri" onclick="startEdit()">Create the first roster</button>' : ''}</div>`; renderPrintSheet(); return }
+  const shifts = shiftsOf(d.id).filter(s => postsOf(s.id).length), cols = columns(d.id), showBench = S.editing || S.data.bench.length > 0, tw = todayWd();
+  const cv = s => `style="--c:${esc(s.color || '#F1F5F9')}"`;
+  let h = '<table class="grid" id="grid"><thead><tr class="r1"><th class="day" rowspan="3"><span>Day</span></th>';
+  shifts.forEach(s => h += `<th class="sh sg" colspan="${postsOf(s.id).length}" ${cv(s)}><span class="shn">${esc(s.name)}</span></th>`);
+  h += '<th class="offh sg" rowspan="3"><span>Day off</span></th>' + (showBench ? '<th class="benchh" rowspan="3" title="Temporarily benched (leave, training…)"><span>Bench</span></th>' : '') + '</tr><tr class="r2">';
+  shifts.forEach(s => h += `<th class="sht sg" colspan="${postsOf(s.id).length}" ${cv(s)}>${s.time_label ? `<span class="tp">${esc(s.time_label)}</span>` : ''}</th>`);
   h += '</tr><tr class="r3">';
-  cols.forEach(c => h += `<th ${st(c.shift)}>${esc(c.post.name)}</th>`);
+  cols.forEach((c, j) => h += `<th class="po${j === 0 || cols[j - 1].shift.id !== c.shift.id ? ' sg' : ''}" ${cv(c.shift)}>${esc(c.post.name)}</th>`);
   h += '</tr></thead><tbody>';
   const idx = S.data.assignments.map((a, i) => [a, i]);
   for (let wd = 0; wd < 7; wd++) {
-    h += `<tr class="${wd === tw ? 'today' : ''}"><th class="day">${DAYS[wd]}</th>`;
+    h += `<tr class="${wd === tw ? 'today' : ''}"><th class="day"><span class="dn">${DAYS[wd]}</span><span class="dl">${wd === tw ? 'Today' : DAYS_LONG[wd]}</span></th>`;
     const dayA = idx.filter(([a]) => a.weekday === wd);
-    for (const { post, shift } of cols) {
+    cols.forEach(({ post, shift }, j) => {
       const k = wd + '|' + post.id, c = A && A.cells.get(k), here = dayA.filter(([a]) => a.post_id === post.id).sort((x, y) => x[0].sort - y[0].sort);
       const chips = here.map(([a, i]) => {
         const other = dayA.find(([b]) => b.staff_id === a.staff_id && b.post_id && b.post_id !== post.id && M.post.get(b.post_id) && M.post.get(b.post_id).shift_id === shift.id);
         return chipHtml(a, i, other && M.post.get(other[0].post_id).name);
       }).join('');
       const need = c && c.state === 'under' && S.editing ? `<span class="need" title="Minimum ${c.min}">${c.n}/${c.min}</span>` : '';
-      h += `<td class="cell ${c ? c.state : ''}" data-k="${k}" title="${esc(post.name)} · ${DAYS_LONG[wd]}${c && c.state ? ` — ${c.n} staff (min ${c.min}, max ${c.max})` : ''}">${need}<div class="lst" data-k="${k}">${chips || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
-    }
+      const sg = j === 0 || cols[j - 1].shift.id !== shift.id ? ' sg' : '';
+      h += `<td class="cell${sg} ${c ? c.state : ''}" ${cv(shift)} data-k="${k}" title="${esc(post.name)} · ${DAYS_LONG[wd]}${c && c.state ? ` — ${c.n} staff (min ${c.min}, max ${c.max})` : ''}">${need}<div class="lst" data-k="${k}">${chips || (S.editing ? '<span class="ph">+</span>' : '<span class="nil">—</span>')}</div></td>`;
+    });
     const off = dayA.filter(([a]) => a.post_id == null).sort((x, y) => x[0].sort - y[0].sort).map(([a, i]) => chipHtml(a, i)).join('');
-    h += `<td class="cell offc" data-k="${wd}|off"><div class="lst" data-k="${wd}|off">${off || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
+    h += `<td class="cell offc sg" data-k="${wd}|off"><div class="lst" data-k="${wd}|off">${off || (S.editing ? '<span class="ph">+</span>' : '<span class="nil">—</span>')}</div></td>`;
     if (showBench) {
       const bn = S.data.bench.map((b, i) => [b, i]).filter(([b]) => b.weekday === wd).map(([b, i]) => benchChipHtml(b, i)).join('');
       h += `<td class="cell benchc" data-k="${wd}|bench"><div class="lst" data-k="${wd}|bench">${bn}</div></td>`;
@@ -323,16 +330,71 @@ function renderGrid() {
   }
   wrap.innerHTML = h + '</tbody></table>';
   if (S.editing) bindSortables();
-  renderPrintParts();
+  renderPrintSheet();
+  renderHead();
 }
 
-function renderPrintParts() {
-  const d = dept(), v = curVer(); if (!d || !v) return;
-  $('phead').innerHTML = `<img src="assets/aurora-logo.png" alt=""><div class="ph-c"><div class="hn">${esc(HOSPITAL.name)}</div><div class="ha">${esc(HOSPITAL.address)}</div><div class="ht">${esc(d.title || d.name)}</div></div>
-    <div class="ef">Effective from: ${dmy(v.effective_from)}${v.status === 'draft' ? '<br>(DRAFT)' : ''}</div><img src="assets/iso-badge.png" alt="">`;
-  $('pfoot').innerHTML = S.meta.signatories.filter(s => s.department_id === d.id).sort(by('sort'))
-    .map(s => `<div><b>${esc(s.name)}</b>${esc(s.designation || '')}</div>`).join('');
+/* Print sheet: an A4-landscape copy of the roster laid out like the hospital's printed PDFs
+   (logo + hospital header, coloured shift bands, grey name tags, signatories). Bench is never printed. */
+function renderPrintSheet() {
+  const el = $('printSheet'), d = dept(), v = curVer();
+  if (!d || !v) { el.innerHTML = ''; return }
+  const shifts = shiftsOf(d.id).filter(s => postsOf(s.id).length), cols = columns(d.id);
+  const sig = S.meta.signatories.filter(s => s.department_id === d.id).sort(by('sort'));
+  const bg = s => `style="background:${esc(s.color || '#fff')}"`;
+  const tag = a => {
+    const t = a.timing_note ? `<span class="tn">(${esc(a.timing_note.replace(/^\((.*)\)$/, '$1'))})</span>` : '';
+    return `<span class="nm">${esc(staffName(a.staff_id))}${t}</span>`;
+  };
+  // Shift time sits under the shift name; long, wordy headers shrink a little so 12+ columns still fit.
+  let t = `<table class="pg"><colgroup><col class="c-day">${cols.map(() => '<col>').join('')}<col class="c-off"></colgroup><thead><tr><th class="pd" rowspan="3">Day</th>`;
+  shifts.forEach(s => t += `<th class="psh" colspan="${postsOf(s.id).length}" ${bg(s)}>${esc(s.name)}</th>`);
+  t += '<th class="pd" rowspan="3">Day off</th></tr><tr>';
+  shifts.forEach(s => t += `<th class="pti" colspan="${postsOf(s.id).length}" ${bg(s)}>${esc(s.time_label || '')}</th>`);
+  t += '</tr><tr>';
+  cols.forEach(c => t += `<th class="ppo" ${bg(c.shift)}>${esc(c.post.name)}</th>`);
+  t += '</tr></thead><tbody>';
+  for (let wd = 0; wd < 7; wd++) {
+    const dayA = S.data.assignments.filter(a => a.weekday === wd).sort(by('sort'));
+    t += `<tr><th>${DAYS[wd]}</th>`;
+    cols.forEach(({ post }) => t += `<td>${dayA.filter(a => a.post_id === post.id).map(tag).join('')}</td>`);
+    t += `<td>${dayA.filter(a => a.post_id == null).map(tag).join('')}</td></tr>`;
+  }
+  t += '</tbody></table>';
+  el.className = `ps cols-${cols.length > 8 ? 'many' : 'few'}${sig.length ? ' has-sig' : ''}`;
+  el.innerHTML = `<header class="ps-h">
+      <div class="ps-brand"><img src="assets/aurora-logo.png" alt="" onerror="this.remove()">
+        <div class="ps-name"><div class="hn">${esc(HOSPITAL.name)}</div><div class="ha">${esc(HOSPITAL.address)}</div></div>
+        <img src="assets/iso-badge.png" alt="" onerror="this.remove()"></div>
+      <div class="ps-row"><span></span><div class="ht">${esc(d.title || d.name)}</div>
+        <div class="ef">Effective from: <b>${dmy(v.effective_from)}</b>${v.status === 'draft' ? ' <i>(Draft)</i>' : ''}</div></div>
+    </header>
+    <div class="ps-body">${t}</div>
+    ${sig.length ? `<footer class="ps-f">${sig.map(s => `<div><b>${esc(s.name)}</b><span>${esc(s.designation || '')}</span></div>`).join('')}</footer>` : ''}
+    ${v.status === 'draft' ? '<div class="ps-wm">DRAFT</div>' : ''}`;
 }
+
+/* Header card + KPI tiles above the grid */
+function renderHead() {
+  const d = dept(), v = curVer();
+  $('rhTitle').textContent = d ? (d.title || d.name) : 'Roster';
+  const s = verStatus(v);
+  $('rhMeta').innerHTML = v ? `<span>Effective from <b>${fmtDate(v.effective_from)}</b></span>${s ? `<span class="badge ${s.c}">${s.t}</span>` : ''}<span class="mini">Saturday → Friday</span>` : '<span class="mini">No roster yet</span>';
+  const k = $('kpis');
+  if (!d || !v || !S.data) { k.innerHTML = ''; return }
+  const tw = todayWd(), as = S.data.assignments;
+  const team = new Set(as.map(a => a.staff_id)).size;
+  const onToday = new Set(as.filter(a => a.weekday === tw && a.post_id).map(a => a.staff_id)).size;
+  const offToday = new Set(as.filter(a => a.weekday === tw && !a.post_id).map(a => a.staff_id)).size;
+  const posts = columns(d.id).length, gaps = A ? [...A.cells.values()].filter(c => c.state === 'under').length : 0;
+  const tile = (ic, lbl, val, sub, cls = '') => `<div class="kpi ${cls}"><i>${ic}</i><div><span>${lbl}</span><b>${val}</b><small>${sub}</small></div></div>`;
+  k.innerHTML =
+    tile('<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a5 5 0 0 0-4-4.9"/></svg>', 'Team this week', team, `${posts} posts across ${shiftsOf(d.id).filter(s => postsOf(s.id).length).length} shifts`) +
+    tile('<svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>', `On duty · ${DAYS_LONG[tw]}`, onToday, 'people rostered today', 'g') +
+    tile('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>', 'Day off today', offToday, offToday === 1 ? 'person resting' : 'people resting') +
+    tile('<svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>', 'Coverage gaps', gaps, gaps ? 'posts below minimum' : 'every post covered', gaps ? 'w' : 'g');
+}
+
 
 /* ====================================================================== toolbar / side panel */
 function renderToolbar() {
@@ -363,6 +425,7 @@ function renderToolbar() {
     ib.title = A.doubles ? `${A.doubles} people on double duty` : '';
   } else ib.hidden = true;
   $('staffList').innerHTML = S.meta.staff.map(s => `<option value="${esc(s.display_name)}">`).join('');
+  renderHead();
   renderSaveState();
 }
 
@@ -375,7 +438,7 @@ function renderSide() {
   const row = s => {
     const p = A.people.get(s.id) || { duties: 0, target: s.duty_target, off: new Set(), state: 'warn' };
     const txt = `${p.duties}/${p.target}${p.duties > p.target ? ` +${p.duties - p.target}` : ''} · ${p.off.size} off`;
-    return `<div class="pr" data-s="${s.id}" data-pal="1" title="Drag onto the roster"><span class="chip">${esc(s.display_name)}</span><span class="cnt ${p.state || ''}" title="Duties / target · days off">${txt}</span></div>`;
+    return `<div class="pr" data-s="${s.id}" data-pal="1" title="Drag onto the roster"><span class="chip">${avatar(s.id, s.display_name)}<span class="tx"><b>${esc(s.display_name)}</b></span></span><span class="cnt ${p.state || ''}" title="Duties / target · days off">${txt}</span></div>`;
   };
   const flt = l => l.filter(s => !f || s.display_name.toLowerCase().includes(f));
   const a = flt(mine), b = flt(others);
@@ -1133,10 +1196,11 @@ $('xlsBtn').onclick = exportXlsx;
 
 function printAs(cls) {
   closePop();
+  if (cls === 'p-roster') renderPrintSheet();
   document.body.classList.add(cls);
-  const prevFind = S.find; if (cls === 'p-roster' && S.find) { S.find = null; renderGrid() }
-  setTimeout(() => { window.print(); document.body.classList.remove(cls); if (prevFind) { S.find = prevFind; renderGrid() } }, 50);
+  setTimeout(() => { window.print(); document.body.classList.remove(cls) }, 50);
 }
+window.addEventListener('beforeprint', () => { if (!document.body.classList.contains('p-summary')) renderPrintSheet() });
 $('printBtn').onclick = () => { if (!curVer()) return toast('Nothing to print'); printAs('p-roster') };
 
 /* ====================================================================== auth */
