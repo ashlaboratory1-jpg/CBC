@@ -9,6 +9,7 @@
      - Sample Collection from 01 Dec 2026 (plus the 01 Oct 2026 version as history)
      - Laboratory from 05 Dec 2026
    - It's safe to run again. The `reports` table is untouched.
+   - **Already ran it before?** Also run [`supabase/roster_org.sql`](supabase/roster_org.sql) once. It adds the editable hospital name and address.
 2. **Create the admin login.** In Supabase, open **Authentication → Users → Add user → Create new user**.
    - Email: `ash.laboratory1@gmail.com`
    - Choose a password and tick **Auto Confirm User**.

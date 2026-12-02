@@ -75,7 +75,9 @@ function supabaseApi() {
         q(sb.from('roster_staff').select('*').order('display_name')),
         q(sb.from('roster_staff_departments').select('*')),
         q(sb.from('roster_signatories').select('*').order('sort'))]);
-      return { departments, shifts, posts, staff, staffDepts, signatories };
+      // Hospital details: optional table (supabase/roster_org.sql); fall back to the built-in name if it is missing
+      const org = await sb.from('roster_org').select('*').eq('id', 1).maybeSingle().then(r => r.error ? null : r.data, () => null);
+      return { departments, shifts, posts, staff, staffDepts, signatories, org };
     },
     versions: () => q(sb.from('roster_versions').select('*').order('effective_from', { ascending: false }).order('published_at', { ascending: false, nullsFirst: true })),
     async version(id) {
@@ -105,7 +107,7 @@ function demoApi() {
   const load = () => { try { const d = JSON.parse(localStorage.getItem(K)); if (d && d.departments) return d } catch (e) { } return clone(window.ROSTER_DEMO_SEED) };
   let db = load();
   const save = () => localStorage.setItem(K, JSON.stringify(db));
-  const T = { roster_departments: 'departments', roster_shifts: 'shifts', roster_posts: 'posts', roster_staff: 'staff', roster_staff_departments: 'staff_departments', roster_signatories: 'signatories', roster_versions: 'versions' };
+  const T = { roster_departments: 'departments', roster_shifts: 'shifts', roster_posts: 'posts', roster_staff: 'staff', roster_staff_departments: 'staff_departments', roster_signatories: 'signatories', roster_versions: 'versions', roster_org: 'org' };
   const wait = v => new Promise(r => setTimeout(() => r(clone(v)), 60));
   const match = (r, m) => Object.entries(m).every(([k, v]) => r[k] === v);
   const admin = () => { if (!localStorage.getItem(UK)) throw new Error('Only roster admins can edit') };
@@ -119,7 +121,7 @@ function demoApi() {
     db.staff_departments = db.staff_departments.filter(x => d.has(x.department_id) && st.has(x.staff_id));
   };
   return {
-    meta: () => wait({ departments: [...db.departments].sort(by('sort')), shifts: [...db.shifts].sort(by('sort')), posts: [...db.posts].sort(by('sort')), staff: [...db.staff].sort((a, b) => a.display_name.localeCompare(b.display_name)), staffDepts: db.staff_departments, signatories: [...db.signatories].sort(by('sort')) }),
+    meta: () => wait({ departments: [...db.departments].sort(by('sort')), shifts: [...db.shifts].sort(by('sort')), posts: [...db.posts].sort(by('sort')), staff: [...db.staff].sort((a, b) => a.display_name.localeCompare(b.display_name)), staffDepts: db.staff_departments, signatories: [...db.signatories].sort(by('sort')), org: (db.org || [])[0] || null }),
     versions: () => wait([...db.versions].sort((a, b) => b.effective_from.localeCompare(a.effective_from) || String(b.published_at || '9').localeCompare(String(a.published_at || '9')))),
     version: id => wait({ assignments: db.assignments.filter(a => a.version_id === id).sort(by('sort')), bench: db.bench.filter(b => b.version_id === id) }),
     async createDraft(deptId, eff, note) {
@@ -145,7 +147,7 @@ function demoApi() {
     },
     async deleteVersion(id) { admin(); db.versions = db.versions.filter(v => v.id !== id); cascade(); save(); return wait(null) },
     async upsert(table, row) {
-      admin(); const k = T[table], rows = Array.isArray(row) ? row : [row];
+      admin(); const k = T[table], rows = Array.isArray(row) ? row : [row]; db[k] = db[k] || [];
       for (const r of rows) {
         if (k === 'staff_departments') { if (!db[k].some(x => match(x, r))) db[k].push({ ...r }); continue }
         const i = db[k].findIndex(x => x.id === r.id);
@@ -275,6 +277,14 @@ async function refreshAnalysis() { OTHER = await otherDeptData(); A = analyse(S.
 const hueOf = id => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360 };
 const initials = n => String(n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 const avatar = (id, name) => `<i class="av" style="--h:${hueOf(id)}">${esc(initials(name))}</i>`;
+/* Hospital details: from roster_org when the table exists, otherwise the built-in defaults */
+const ORG = () => ({ name: (S.meta && S.meta.org && S.meta.org.hospital_name) || HOSPITAL.name, address: S.meta && S.meta.org ? (S.meta.org.address ?? '') : HOSPITAL.address });
+const canEdit = () => S.admin && S.editing;
+/* An inline-editable text. key = "table|id|field"; becomes plain text when not editing. */
+const ed = (key, val, ph, cls = '') => canEdit()
+  ? `<span class="ed ${cls}" contenteditable="plaintext-only" spellcheck="false" data-ed="${esc(key)}" data-ph="${esc(ph)}" title="Click to edit">${esc(val || '')}</span>`
+  : `<span class="${cls}">${esc(val || '')}</span>`;
+const opBtn = (op, label, title, cls = '') => `<button class="op ${cls}" data-op="${esc(op)}" title="${esc(title)}" tabindex="-1">${label}</button>`;
 
 function chipHtml(a, i, combinedWith) {
   const cls = ['chip'];
@@ -292,19 +302,50 @@ function benchChipHtml(b, i) {
   return `<span class="${cls.join(' ')}" data-b="${i}" data-s="${b.staff_id}" title="${esc(b.reason || 'Benched')}">${avatar(b.staff_id, nm)}<span class="tx"><b>${esc(nm)}</b>${b.reason ? `<small>${esc(b.reason)}</small>` : ''}</span></span>`;
 }
 
+/* ---- the sheet: header (hospital, title, effective date) + grid + signatories ---- */
+function renderPaperHead() {
+  const d = dept(), v = curVer(), o = ORG();
+  const s = verStatus(v);
+  const effEditable = S.admin && v && (S.editing || v.status === 'published');
+  $('paperHead').innerHTML = `
+    <div class="brand"><img src="assets/aurora-logo.png" alt="" onerror="this.remove()">
+      <div><div class="hn">${ed('org|1|hospital_name', o.name, 'Hospital name')}</div><div class="ha">${ed('org|1|address', o.address, 'Address')}</div></div>
+      <img src="assets/iso-badge.png" alt="" onerror="this.remove()"></div>
+    <div class="trow">
+      <div class="tl">${s ? `<span class="badge ${s.c}">${s.t}</span>` : ''}</div>
+      <div class="ht">${d ? ed(`d|${d.id}|title`, d.title || d.name, 'Roster title') : ''}</div>
+      <div class="ef">${v ? `Effective from: ${effEditable
+        ? `<button class="effb" id="effBtn" title="Change the effective date">${dmy(v.effective_from)}<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg></button><input type="date" id="effIn" class="effin" value="${v.effective_from}" tabindex="-1" aria-label="Effective date">`
+        : `<b>${dmy(v.effective_from)}</b>`}` : ''}</div>
+    </div>`;
+}
+function renderPaperFoot() {
+  const d = dept();
+  const sig = d ? S.meta.signatories.filter(g => g.department_id === d.id).sort(by('sort')) : [];
+  $('paperFoot').innerHTML = sig.map(g => `<div class="sg1">${canEdit() ? opBtn(`del|g|${g.id}`, ICON.x, 'Remove signatory', 'x') : ''}
+      <b>${ed(`g|${g.id}|name`, g.name, 'Name')}</b>${ed(`g|${g.id}|designation`, g.designation, 'Designation', 'sd')}</div>`).join('')
+    + (canEdit() && d ? `<button class="addsig" data-op="add|g|${d.id}">${ICON.plus}Signatory</button>` : '');
+  $('paperFoot').hidden = !sig.length && !canEdit();
+}
+
 function renderGrid() {
   const d = dept(), wrap = $('gridScroll');
-  if (!d) { wrap.innerHTML = '<div class="empty">No departments yet.' + (S.admin ? ' Add one in Settings.' : '') + '</div>'; return }
+  renderPaperHead(); renderPaperFoot();
+  if (!d) { wrap.innerHTML = '<div class="empty">No departments yet.' + (S.admin ? ' Add one in Settings.' : '') + '</div>'; return fitPaper() }
   const v = curVer();
-  if (!v) { wrap.innerHTML = `<div class="empty">No roster published for ${esc(d.name)} yet.${S.admin ? '<br><br><button class="btn pri" onclick="startEdit()">Create the first roster</button>' : ''}</div>`; renderPrintSheet(); return }
+  if (!v) { wrap.innerHTML = `<div class="empty">No roster published for ${esc(d.name)} yet.${S.admin ? '<br><br><button class="btn pri" onclick="startEdit()">Create the first roster</button>' : ''}</div>`; renderPrintSheet(); return fitPaper() }
+  const E = canEdit();
   const shifts = shiftsOf(d.id).filter(s => postsOf(s.id).length), cols = columns(d.id), showBench = S.editing || S.data.bench.length > 0, tw = todayWd();
   const cv = s => `style="--c:${esc(s.color || '#F1F5F9')}"`;
   let h = '<table class="grid" id="grid"><thead><tr class="r1"><th class="day" rowspan="3"><span>Day</span></th>';
-  shifts.forEach(s => h += `<th class="sh sg" colspan="${postsOf(s.id).length}" ${cv(s)}><span class="shn">${esc(s.name)}</span></th>`);
-  h += '<th class="offh sg" rowspan="3"><span>Day off</span></th>' + (showBench ? '<th class="benchh" rowspan="3" title="Temporarily benched (leave, training…)"><span>Bench</span></th>' : '') + '</tr><tr class="r2">';
-  shifts.forEach(s => h += `<th class="sht sg" colspan="${postsOf(s.id).length}" ${cv(s)}>${s.time_label ? `<span class="tp">${esc(s.time_label)}</span>` : ''}</th>`);
+  shifts.forEach(s => h += `<th class="sh sg" colspan="${postsOf(s.id).length}" ${cv(s)}><div class="shd">${ed(`s|${s.id}|name`, s.name, 'Shift', 'shn')}${E ? `<span class="tools">
+      <label class="op sw" title="Shift colour"><input type="color" data-color="${s.id}" value="${esc(s.color || '#F1F5F9')}" tabindex="-1"></label>
+      ${opBtn(`add|p|${s.id}`, ICON.plus + 'Post', 'Add a post (column) to this shift')}${opBtn(`del|s|${s.id}`, ICON.trash, 'Delete this shift', 'dan')}</span>` : ''}</div></th>`);
+  h += '<th class="offh sg" rowspan="3"><span>Day off</span>' + (E ? `<div class="addshift">${opBtn(`add|s|${d.id}`, ICON.plus + 'Shift', 'Add a shift')}</div>` : '') + '</th>'
+    + (showBench ? '<th class="benchh" rowspan="3" title="Temporarily off: leave, training, sick. Not printed."><span>Bench</span></th>' : '') + '</tr><tr class="r2">';
+  shifts.forEach(s => h += `<th class="sht sg" colspan="${postsOf(s.id).length}" ${cv(s)}>${E || s.time_label ? ed(`s|${s.id}|time_label`, s.time_label, 'Add time', 'tp') : ''}</th>`);
   h += '</tr><tr class="r3">';
-  cols.forEach((c, j) => h += `<th class="po${j === 0 || cols[j - 1].shift.id !== c.shift.id ? ' sg' : ''}" ${cv(c.shift)}>${esc(c.post.name)}</th>`);
+  cols.forEach((c, j) => h += `<th class="po${j === 0 || cols[j - 1].shift.id !== c.shift.id ? ' sg' : ''}" ${cv(c.shift)}>${ed(`p|${c.post.id}|name`, c.post.name, 'Post name')}${E && postsOf(c.shift.id).length > 1 ? opBtn(`del|p|${c.post.id}`, ICON.x, 'Delete this post', 'px') : ''}</th>`);
   h += '</tr></thead><tbody>';
   const idx = S.data.assignments.map((a, i) => [a, i]);
   for (let wd = 0; wd < 7; wd++) {
@@ -318,10 +359,10 @@ function renderGrid() {
       }).join('');
       const need = c && c.state === 'under' && S.editing ? `<span class="need" title="Minimum ${c.min}">${c.n}/${c.min}</span>` : '';
       const sg = j === 0 || cols[j - 1].shift.id !== shift.id ? ' sg' : '';
-      h += `<td class="cell${sg} ${c ? c.state : ''}" ${cv(shift)} data-k="${k}" title="${esc(post.name)} · ${DAYS_LONG[wd]}${c && c.state ? ` — ${c.n} staff (min ${c.min}, max ${c.max})` : ''}">${need}<div class="lst" data-k="${k}">${chips || (S.editing ? '<span class="ph">+</span>' : '<span class="nil">—</span>')}</div></td>`;
+      h += `<td class="cell${sg} ${c ? c.state : ''}" ${cv(shift)} data-k="${k}" title="${esc(post.name)} · ${DAYS_LONG[wd]}${c && c.state ? ` — ${c.n} staff (min ${c.min}, max ${c.max})` : ''}">${need}<div class="lst" data-k="${k}">${chips || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
     });
     const off = dayA.filter(([a]) => a.post_id == null).sort((x, y) => x[0].sort - y[0].sort).map(([a, i]) => chipHtml(a, i)).join('');
-    h += `<td class="cell offc sg" data-k="${wd}|off"><div class="lst" data-k="${wd}|off">${off || (S.editing ? '<span class="ph">+</span>' : '<span class="nil">—</span>')}</div></td>`;
+    h += `<td class="cell offc sg" data-k="${wd}|off"><div class="lst" data-k="${wd}|off">${off || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
     if (showBench) {
       const bn = S.data.bench.map((b, i) => [b, i]).filter(([b]) => b.weekday === wd).map(([b, i]) => benchChipHtml(b, i)).join('');
       h += `<td class="cell benchc" data-k="${wd}|bench"><div class="lst" data-k="${wd}|bench">${bn}</div></td>`;
@@ -331,13 +372,101 @@ function renderGrid() {
   wrap.innerHTML = h + '</tbody></table>';
   if (S.editing) bindSortables();
   renderPrintSheet();
-  renderHead();
+  fitPaper();
+}
+
+/* Scale the sheet so the whole week fits the window (desktop): widen + scale down when tall,
+   stretch rows when there is spare room. Below 55% it scrolls instead. */
+let fitRaf = 0;
+function fitPaper() {
+  clearTimeout(fitRaf);
+  fitRaf = setTimeout(() => {
+    const box = $('fitbox'), p = $('paper');
+    if (!box || $('tab-roster').hidden) return;
+    p.querySelectorAll('.grid tbody tr').forEach(tr => tr.style.height = '');
+    const W = box.clientWidth, H = Math.max(420, innerHeight - box.getBoundingClientRect().top - 16);
+    box.style.height = H + 'px';
+    $('side').style.height = H + 'px';
+    let z = 1; p.style.width = W + 'px';
+    let h = p.offsetHeight;
+    for (let i = 0; i < 5 && h * z > H + 1; i++) { z = Math.max(.55, Math.min(1, H / h)); p.style.width = (W / z) + 'px'; h = p.offsetHeight }
+    while (h * z > H + 1 && z > .55) { z = Math.max(.55, z - .02); p.style.width = (W / z) + 'px'; h = p.offsetHeight }
+    const rows = [...p.querySelectorAll('.grid tbody tr')];
+    if (h * z < H - 2 && rows.length) { const extra = (H / z - h) / rows.length; rows.forEach(tr => tr.style.height = (tr.offsetHeight + extra) + 'px') }
+    p.style.transform = z < 1 ? `scale(${z})` : '';
+    box.classList.toggle('scrolls', h * z > H + 1);
+    p.style.setProperty('--z', z);
+  }, 0);
+}
+addEventListener('resize', fitPaper);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitPaper);
+
+/* ---- inline editing of sheet texts (hospital, title, shifts, posts, signatories) ---- */
+const paperEl = $('paper');
+paperEl.addEventListener('focusin', e => { const el = e.target.closest('[data-ed]'); if (el) { el.dataset.orig = el.textContent; closePop() } });
+paperEl.addEventListener('focusout', e => { const el = e.target.closest('[data-ed]'); if (el) commitEd(el) });
+paperEl.addEventListener('keydown', e => {
+  const el = e.target.closest('[data-ed]'); if (!el) return;
+  e.stopPropagation();
+  if (e.key === 'Enter') { e.preventDefault(); el.blur() }
+  if (e.key === 'Escape') { el.textContent = el.dataset.orig || ''; el.blur() }
+});
+paperEl.addEventListener('paste', e => { const el = e.target.closest('[data-ed]'); if (!el) return; e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ')) });
+const OPTIONAL = new Set(['designation', 'time_label', 'address']);
+async function commitEd(el) {
+  const [t, id, f] = el.dataset.ed.split('|');
+  const v = el.textContent.replace(/\s+/g, ' ').trim(), was = (el.dataset.orig || '').trim();
+  if (v === was) { el.textContent = was; return }
+  if (!v && !OPTIONAL.has(f)) { el.textContent = was; return toast('This can’t be empty', { err: true }) }
+  el.textContent = v; el.dataset.orig = v;
+  await saveMeta(t, id, { [f]: v || null });
+}
+async function saveMeta(t, id, patch) {
+  const cur = t === 'org' ? (S.meta.org || { id: 1, hospital_name: HOSPITAL.name, address: HOSPITAL.address }) : rowsOf(t).find(r => String(r.id) === String(id));
+  if (!cur) return;
+  const row = { ...cur, ...patch };
+  try {
+    await API.upsert(TBL[t], row);
+    if (t === 'org') S.meta.org = row; else Object.assign(cur, patch);
+    index(); renderPrintSheet(); toast('Saved', { ms: 1200 });
+    if (t === 'd' || patch.color) { renderToolbar(); renderGrid() }
+  } catch (e) {
+    toast(t === 'org' && /roster_org|relation|schema|404/i.test(errMsg(e)) ? 'To edit the hospital name, run supabase/roster_org.sql in Supabase once.' : 'Could not save: ' + errMsg(e), { err: true, ms: 6000 });
+    renderGrid();
+  }
+}
+paperEl.addEventListener('click', async e => {
+  if (e.target.closest('[data-ed]')) return;
+  const eb = e.target.closest('#effBtn');
+  if (eb) { const i = $('effIn'); try { i.showPicker() } catch (x) { i.focus(); i.click() } return }
+  const b = e.target.closest('[data-op]'); if (!b) return;
+  e.stopPropagation();
+  const [kind, t, id] = b.dataset.op.split('|');
+  await metaOp(kind, t, id);
+  if (kind === 'add' && t === 'g') { const n = [...document.querySelectorAll('#paperFoot [data-ed$="|name"]')].pop(); if (n) { n.focus(); document.getSelection().selectAllChildren(n) } }
+  if (kind === 'add' && t === 'p') { const n = [...document.querySelectorAll('#grid th.po [data-ed]')].find(x => x.textContent === 'New post'); if (n) { n.focus(); document.getSelection().selectAllChildren(n) } }
+});
+paperEl.addEventListener('change', async e => {
+  if (e.target.id === 'effIn') return changeEffective(e.target.value);
+  const c = e.target.dataset.color; if (c) await saveMeta('s', c, { color: e.target.value });
+});
+async function changeEffective(iso) {
+  const v = curVer(); if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(iso) || iso === v.effective_from) return;
+  try {
+    if (v.status === 'draft') await API.saveDraft(v.id, draftPayload(), iso, null);
+    else {
+      if (!await confirmBox('Change the effective date?', `<p class="sub">This published roster will show <b>${fmtDate(iso)}</b> instead of ${fmtDate(v.effective_from)}.</p>`, 'Change date')) return renderGrid();
+      await API.upsert('roster_versions', { ...v, effective_from: iso });
+    }
+    S.versions = await API.versions();
+    renderToolbar(); renderGrid(); toast('Effective from ' + fmtDate(iso));
+  } catch (x) { toast('Could not change the date: ' + errMsg(x), { err: true }); renderGrid() }
 }
 
 /* Print sheet: an A4-landscape copy of the roster laid out like the hospital's printed PDFs
    (logo + hospital header, coloured shift bands, grey name tags, signatories). Bench is never printed. */
 function renderPrintSheet() {
-  const el = $('printSheet'), d = dept(), v = curVer();
+  const el = $('printSheet'), d = dept(), v = curVer(), o = ORG();
   if (!d || !v) { el.innerHTML = ''; return }
   const shifts = shiftsOf(d.id).filter(s => postsOf(s.id).length), cols = columns(d.id);
   const sig = S.meta.signatories.filter(s => s.department_id === d.id).sort(by('sort'));
@@ -346,7 +475,6 @@ function renderPrintSheet() {
     const t = a.timing_note ? `<span class="tn">(${esc(a.timing_note.replace(/^\((.*)\)$/, '$1'))})</span>` : '';
     return `<span class="nm">${esc(staffName(a.staff_id))}${t}</span>`;
   };
-  // Shift time sits under the shift name; long, wordy headers shrink a little so 12+ columns still fit.
   let t = `<table class="pg"><colgroup><col class="c-day">${cols.map(() => '<col>').join('')}<col class="c-off"></colgroup><thead><tr><th class="pd" rowspan="3">Day</th>`;
   shifts.forEach(s => t += `<th class="psh" colspan="${postsOf(s.id).length}" ${bg(s)}>${esc(s.name)}</th>`);
   t += '<th class="pd" rowspan="3">Day off</th></tr><tr>';
@@ -364,7 +492,7 @@ function renderPrintSheet() {
   el.className = `ps cols-${cols.length > 8 ? 'many' : 'few'}${sig.length ? ' has-sig' : ''}`;
   el.innerHTML = `<header class="ps-h">
       <div class="ps-brand"><img src="assets/aurora-logo.png" alt="" onerror="this.remove()">
-        <div class="ps-name"><div class="hn">${esc(HOSPITAL.name)}</div><div class="ha">${esc(HOSPITAL.address)}</div></div>
+        <div class="ps-name"><div class="hn">${esc(o.name)}</div><div class="ha">${esc(o.address)}</div></div>
         <img src="assets/iso-badge.png" alt="" onerror="this.remove()"></div>
       <div class="ps-row"><span></span><div class="ht">${esc(d.title || d.name)}</div>
         <div class="ef">Effective from: <b>${dmy(v.effective_from)}</b>${v.status === 'draft' ? ' <i>(Draft)</i>' : ''}</div></div>
@@ -374,58 +502,41 @@ function renderPrintSheet() {
     ${v.status === 'draft' ? '<div class="ps-wm">DRAFT</div>' : ''}`;
 }
 
-/* Header card + KPI tiles above the grid */
-function renderHead() {
-  const d = dept(), v = curVer();
-  $('rhTitle').textContent = d ? (d.title || d.name) : 'Roster';
-  const s = verStatus(v);
-  $('rhMeta').innerHTML = v ? `<span>Effective from <b>${fmtDate(v.effective_from)}</b></span>${s ? `<span class="badge ${s.c}">${s.t}</span>` : ''}<span class="mini">Saturday → Friday</span>` : '<span class="mini">No roster yet</span>';
-  const k = $('kpis');
-  if (!d || !v || !S.data) { k.innerHTML = ''; return }
-  const tw = todayWd(), as = S.data.assignments;
-  const team = new Set(as.map(a => a.staff_id)).size;
-  const onToday = new Set(as.filter(a => a.weekday === tw && a.post_id).map(a => a.staff_id)).size;
-  const offToday = new Set(as.filter(a => a.weekday === tw && !a.post_id).map(a => a.staff_id)).size;
-  const posts = columns(d.id).length, gaps = A ? [...A.cells.values()].filter(c => c.state === 'under').length : 0;
-  const tile = (ic, lbl, val, sub, cls = '') => `<div class="kpi ${cls}"><i>${ic}</i><div><span>${lbl}</span><b>${val}</b><small>${sub}</small></div></div>`;
-  k.innerHTML =
-    tile('<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a5 5 0 0 0-4-4.9"/></svg>', 'Team this week', team, `${posts} posts across ${shiftsOf(d.id).filter(s => postsOf(s.id).length).length} shifts`) +
-    tile('<svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>', `On duty · ${DAYS_LONG[tw]}`, onToday, 'people rostered today', 'g') +
-    tile('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>', 'Day off today', offToday, offToday === 1 ? 'person resting' : 'people resting') +
-    tile('<svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>', 'Coverage gaps', gaps, gaps ? 'posts below minimum' : 'every post covered', gaps ? 'w' : 'g');
-}
-
-
-/* ====================================================================== toolbar / side panel */
+/* ====================================================================== command bar / side panel */
+const HINT = 'Click a cell to add people · drag names to move them · click a name for timing, day off or swap · click any heading, title, date or signatory to edit it · everything saves automatically';
 function renderToolbar() {
   $('depts').innerHTML = S.meta.departments.map(d => `<button data-d="${d.id}" class="${d.id === S.deptId ? 'act' : ''}">${esc(d.name)}</button>`).join('');
   const vs = deptVersions(S.deptId);
   $('ver').innerHTML = vs.length ? vs.map(v => {
     const s = verStatus(v);
-    return `<option value="${v.id}" ${v.id === S.verId ? 'selected' : ''}>${v.status === 'draft' ? '✎ Draft · from ' : 'From '}${fmtDate(v.effective_from)}${s && v.status !== 'draft' && s.t !== 'Past' ? ' · ' + s.t : ''}</option>`;
+    return `<option value="${v.id}" ${v.id === S.verId ? 'selected' : ''}>${v.status === 'draft' ? 'Draft · ' : ''}From ${fmtDate(v.effective_from)}${s && v.status !== 'draft' && s.t !== 'Past' ? ' · ' + s.t : ''}</option>`;
   }).join('') : '<option>No versions</option>';
   $('ver').disabled = !vs.length;
   const s = verStatus(curVer());
   $('verBadge').innerHTML = s ? `<span class="badge ${s.c}">${s.t}</span>` : '';
   const draft = S.versions.find(v => v.department_id === S.deptId && v.status === 'draft');
   $('editBtn').hidden = !S.admin || S.editing;
-  $('editTxt').textContent = draft ? 'Continue draft' : 'Edit roster';
+  $('editTxt').textContent = draft ? 'Continue editing' : 'Edit roster';
+  $('cmdView').hidden = S.editing;
   $('editbar').hidden = !S.editing;
   $('layout').classList.toggle('editing', S.editing);
+  document.body.classList.toggle('is-editing', S.editing);
   $('side').hidden = !S.editing;
   $('undoBtn').disabled = !S.undo.length; $('redoBtn').disabled = !S.redo.length;
   $('swapBtn').classList.toggle('on', S.swapMode);
   document.body.classList.toggle('swap-on', S.swapMode);
-  $('editHint').textContent = S.swapMode ? (S.swapSel ? 'Now click the person to swap with.' : 'Swap: click the first person.') : 'Drag people from the staff list, click a cell to pick, click a person for options.';
+  $('editHint').hidden = !S.editing;
+  $('editHint').innerHTML = S.swapMode
+    ? `<b>Swap:</b> ${S.swapSel ? 'now click the person to swap with.' : 'click the first person.'} <span class="mini">Esc to cancel</span>`
+    : `<b>Editing</b> · ${HINT}`;
   const ib = $('issBadge');
   if (A && curVer()) {
     ib.hidden = false;
     ib.className = 'badge ' + (A.list.some(i => i.sev === 'err') ? 'err' : A.warnings ? 'warn' : 'ok');
-    ib.textContent = A.warnings ? `⚠ ${A.warnings} issue${A.warnings > 1 ? 's' : ''}` : '✓ No issues';
+    ib.textContent = A.warnings ? `⚠ ${A.warnings} to check` : '✓ All good';
     ib.title = A.doubles ? `${A.doubles} people on double duty` : '';
   } else ib.hidden = true;
   $('staffList').innerHTML = S.meta.staff.map(s => `<option value="${esc(s.display_name)}">`).join('');
-  renderHead();
   renderSaveState();
 }
 
@@ -698,10 +809,11 @@ function renderSaveState() {
   el.className = 'save-st' + (st === 'error' ? ' err' : '');
   el.innerHTML = st === 'saving' ? 'Saving…' : st === 'error' ? `Not saved <button class="btn sm" onclick="saveNow()">Retry</button>` : S.dirty ? 'Unsaved changes' : `${ICON.check} Saved`;
 }
+function draftPayload() { return { assignments: S.data.assignments.map(a => ({ weekday: a.weekday, post_id: a.post_id, staff_id: a.staff_id, timing_note: a.timing_note, sort: a.sort })), bench: S.data.bench.map(b => ({ weekday: b.weekday, staff_id: b.staff_id, reason: b.reason })) } }
 async function saveNow() {
   if (!S.editing || !S.dirty) return true;
   const v = curVer(); S.saveState = 'saving'; renderSaveState();
-  const payload = { assignments: S.data.assignments.map(a => ({ weekday: a.weekday, post_id: a.post_id, staff_id: a.staff_id, timing_note: a.timing_note, sort: a.sort })), bench: S.data.bench.map(b => ({ weekday: b.weekday, staff_id: b.staff_id, reason: b.reason })) };
+  const payload = draftPayload();
   const snap = JSON.stringify(S.data);
   try { await API.saveDraft(v.id, payload); if (JSON.stringify(S.data) === snap) S.dirty = false; S.saveState = 'saved'; renderSaveState(); if (S.dirty) scheduleSave(); return true }
   catch (e) { S.saveState = 'error'; renderSaveState(); toast('Could not save draft: ' + errMsg(e), { err: true }); return false }
@@ -791,6 +903,15 @@ async function selectDept(id) {
 $('depts').addEventListener('click', e => { const b = e.target.closest('[data-d]'); if (b && b.dataset.d !== S.deptId) selectDept(b.dataset.d) });
 $('ver').addEventListener('change', e => selectVersion(e.target.value));
 $('editBtn').onclick = startEdit;
+$('closeEditBtn').onclick = closeEdit;
+/* Leave edit mode but keep the draft ("Continue editing" brings it back). */
+async function closeEdit() {
+  if (!await saveNow()) return;
+  const f = inForce(S.deptId) || S.versions.find(v => v.department_id === S.deptId && v.status === 'published');
+  S.editing = false;
+  if (f) await selectVersion(f.id); else { renderToolbar(); renderGrid() }
+  toast('Draft kept. Click “Continue editing” to carry on.');
+}
 $('discardBtn').onclick = discardDraft;
 $('publishBtn').onclick = publish;
 $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
@@ -806,13 +927,13 @@ function showTab(t) {
   S.tab = t;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('act', b.dataset.tab === t));
   ['roster', 'summary', 'staff', 'settings'].forEach(x => $('tab-' + x).hidden = x !== t);
-  if (t === 'summary') renderSummary(); if (t === 'staff') renderStaff(); if (t === 'settings') renderSettings();
+  if (t === 'summary') renderSummary(); if (t === 'staff') renderStaff(); if (t === 'settings') renderSettings(); if (t === 'roster') fitPaper();
   if (location.hash.slice(1) !== t) history.replaceState(null, '', location.pathname + location.search + (t === 'roster' ? '' : '#' + t));
 }
 $('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab) });
 
 addEventListener('keydown', e => {
-  const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
+  const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable;
   if (e.key === 'Escape') { if ($('modal').classList.contains('s')) closeModal(null); else if (!$('pop').hidden) closePop(); else if (S.swapMode) { S.swapMode = false; S.swapSel = null; renderToolbar(); renderGrid() } else if (S.find) setFind(null) }
   if (typing || $('modal').classList.contains('s')) return;
   if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo() }
@@ -951,14 +1072,17 @@ async function editStaff(s) {
 async function reloadMeta() { S.meta = await API.meta(); index(); S.cache = {}; await refreshAnalysis(); renderToolbar(); renderGrid(); renderSide(); renderPerson(); if (S.tab === 'staff') renderStaff(); if (S.tab === 'settings') renderSettings(); if (S.tab === 'summary') renderSummary() }
 
 /* ====================================================================== settings (admin) */
-const TBL = { d: 'roster_departments', s: 'roster_shifts', p: 'roster_posts', g: 'roster_signatories' };
-const rowsOf = t => ({ d: S.meta.departments, s: S.meta.shifts, p: S.meta.posts, g: S.meta.signatories })[t];
+const TBL = { d: 'roster_departments', s: 'roster_shifts', p: 'roster_posts', g: 'roster_signatories', org: 'roster_org', o: 'roster_org' };
+const rowsOf = t => ({ d: S.meta.departments, s: S.meta.shifts, p: S.meta.posts, g: S.meta.signatories, o: [S.meta.org || { id: 1, hospital_name: HOSPITAL.name, address: HOSPITAL.address }] })[t];
 function renderSettings() {
   if (!S.admin) return;
   const inp = (t, r, f, attrs = '') => `<input ${attrs} data-t="${t}" data-id="${r.id}" data-f="${f}" value="${esc(r[f] ?? '')}">`;
   const mv = (t, r) => `<span class="mv"><button class="btn sm ic" title="Move up" data-mv="${t}|${r.id}|-1">${ICON.up}</button><button class="btn sm ic" title="Move down" data-mv="${t}|${r.id}|1">${ICON.down}</button></span>`;
   const del = (t, r, what) => `<button class="btn sm ic dan" title="Delete ${what}" data-del="${t}|${r.id}">${ICON.trash}</button>`;
-  $('settings').innerHTML = S.meta.departments.map(d => `
+  const o = rowsOf('o')[0];
+  $('settings').innerHTML = `<div class="card dept-card"><h3>Hospital</h3><div class="sub">Printed at the top of every roster. You can also edit it directly on the roster while editing.</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><label class="fld" style="flex:2;min-width:240px"><span>Hospital name</span>${inp('o', o, 'hospital_name', 'type="text" maxlength="80"')}</label>
+      <label class="fld" style="flex:1;min-width:200px"><span>Address</span>${inp('o', o, 'address', 'type="text" maxlength="120"')}</label></div></div>` + S.meta.departments.map(d => `
     <div class="card dept-card">
       <div class="row" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
         <label class="fld" style="flex:1;min-width:180px"><span>Department name</span>${inp('d', d, 'name', 'type="text" maxlength="40"')}</label>
@@ -997,37 +1121,44 @@ function renderSettings() {
 }
 $('settings').addEventListener('change', async e => {
   const el = e.target.closest('[data-t]'); if (!el) return;
-  const t = el.dataset.t, row = { ...rowsOf(t).find(r => r.id === el.dataset.id) }, f = el.dataset.f;
+  const t = el.dataset.t, row = { ...rowsOf(t).find(r => String(r.id) === el.dataset.id) }, f = el.dataset.f;
   let v = el.type === 'number' ? +el.value : el.value.trim();
   el.classList.remove('bad');
-  if ((f === 'name') && !v) { el.classList.add('bad'); return toast('Name is required', { err: true }) }
+  if ((f === 'name' || f === 'hospital_name') && !v) { el.classList.add('bad'); return toast('Name is required', { err: true }) }
   if (el.type === 'number' && (!Number.isInteger(v) || v < 0 || v > 20)) { el.classList.add('bad'); return toast('Use a whole number 0–20', { err: true }) }
   row[f] = v === '' ? null : v;
   if (t === 'p' && row.min_staff > row.max_staff) { el.classList.add('bad'); return toast('Minimum cannot be more than maximum', { err: true }) }
   try { await API.upsert(TBL[t], row); toast('Saved'); await reloadMeta() } catch (er) { toast('Could not save: ' + errMsg(er), { err: true }) }
 });
-$('settings').addEventListener('click', async e => {
+$('settings').addEventListener('click', e => {
   const b = e.target.closest('[data-mv],[data-del],[data-add]'); if (!b) return;
+  if (b.dataset.mv) { const [t, id, dir] = b.dataset.mv.split('|'); metaOp('mv', t, id, dir) }
+  else if (b.dataset.del) { const [t, id] = b.dataset.del.split('|'); metaOp('del', t, id) }
+  else { const [t, parent] = b.dataset.add.split('|'); metaOp('add', t, parent) }
+});
+/* Add / delete / reorder departments, shifts, posts and signatories (Settings tab and the sheet itself). */
+async function metaOp(kind, t, id, dir) {
   try {
-    if (b.dataset.mv) {
-      const [t, id, dir] = b.dataset.mv.split('|'), r = rowsOf(t).find(x => x.id === id);
+    if (kind === 'mv') {
+      const r = rowsOf(t).find(x => x.id === id);
       const sib = rowsOf(t).filter(x => t === 'd' || (t === 's' || t === 'g' ? x.department_id === r.department_id : x.shift_id === r.shift_id)).sort(by('sort'));
       const i = sib.indexOf(r), j = i + +dir; if (j < 0 || j >= sib.length) return;
       [sib[i], sib[j]] = [sib[j], sib[i]];
       await API.upsert(TBL[t], sib.map((x, k) => ({ ...x, sort: k })));
     }
-    if (b.dataset.del) {
-      const [t, id] = b.dataset.del.split('|'), r = rowsOf(t).find(x => x.id === id);
+    if (kind === 'del') {
+      const r = rowsOf(t).find(x => x.id === id);
       let body = '<p class="sub">This cannot be undone.</p>';
       if (t === 'p') { const n = await API.count('roster_assignments', { post_id: id }); if (n) body = `<div class="callout warn">${n} assignment${n > 1 ? 's' : ''} in saved rosters (including published history) use this post and will be removed.</div>` }
       if (t === 's') body = `<div class="callout warn">All posts in this shift, and their assignments in every saved roster, will be removed.</div>`;
       if (t === 'd') body = `<div class="callout err">The department, its shifts, posts and <b>all its roster versions</b> will be deleted. Staff are kept.</div>`;
-      if (!await confirmBox(`Delete ${r.name}?`, body, 'Delete', true)) return;
+      if (t === 'g') body = '<p class="sub">The signatory is removed from this department’s printout.</p>';
+      if (!await confirmBox(`Delete ${r.name || 'this item'}?`, body, 'Delete', true)) return;
       await API.remove(TBL[t], { id });
       if (t === 'd' && S.deptId === id) S.deptId = null;
     }
-    if (b.dataset.add) {
-      const [t, parent] = b.dataset.add.split('|');
+    if (kind === 'add') {
+      const parent = id;
       const next = l => l.reduce((m, x) => Math.max(m, x.sort ?? 0), -1) + 1;
       if (t === 'd') {
         const d = { id: uuid(), name: 'New department', title: 'Duty Roster', sort: next(S.meta.departments) };
@@ -1037,12 +1168,12 @@ $('settings').addEventListener('click', async e => {
       }
       if (t === 's') { const sh = { id: uuid(), department_id: parent, name: 'New shift', time_label: '', color: '#F1F5F9', sort: next(shiftsOf(parent)) }; await API.upsert(TBL.s, sh); await API.upsert(TBL.p, { id: uuid(), shift_id: sh.id, name: 'General', min_staff: 1, max_staff: 3, sort: 0 }) }
       if (t === 'p') await API.upsert(TBL.p, { id: uuid(), shift_id: parent, name: 'New post', min_staff: 1, max_staff: 3, sort: next(postsOf(parent)) });
-      if (t === 'g') await API.upsert(TBL.g, { id: uuid(), department_id: parent, name: 'Name', designation: '', sort: next(S.meta.signatories.filter(g => g.department_id === parent)) });
+      if (t === 'g') await API.upsert(TBL.g, { id: uuid(), department_id: parent, name: 'New signatory', designation: '', sort: next(S.meta.signatories.filter(g => g.department_id === parent)) });
     }
     await reloadMeta();
     if (!S.deptId && S.meta.departments[0]) { S.versions = await API.versions(); await selectDept(S.meta.departments[0].id) }
   } catch (er) { toast('Could not save: ' + errMsg(er), { err: true }) }
-});
+}
 
 /* ====================================================================== Excel import / export */
 let excelP = null;
@@ -1157,7 +1288,7 @@ async function exportXlsx() {
   const fill = hex => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + String(hex || '#FFFFFF').replace('#', '').toUpperCase() } });
   ws.columns = [{ width: 9 }, ...cols.map(() => ({ width: 17 })), { width: 18 }, ...(bench ? [{ width: 16 }] : [])];
   const title = (r, text, size, bold = true) => { ws.mergeCells(r, 1, r, NC); const c = ws.getCell(r, 1); c.value = text; c.font = { size, bold }; c.alignment = { horizontal: 'center' } };
-  title(1, HOSPITAL.name, 16); title(2, HOSPITAL.address, 10, false); title(3, d.title || d.name, 13);
+  title(1, ORG().name, 16); title(2, ORG().address, 10, false); title(3, d.title || d.name, 13);
   ws.getCell(4, NC).value = 'Effective from: ' + dmy(v.effective_from) + (v.status === 'draft' ? ' (DRAFT)' : ''); ws.getCell(4, NC).font = { bold: true }; ws.getCell(4, NC).alignment = { horizontal: 'right' };
   const r1 = 5, r2 = 6, r3 = 7; let c = 2;
   ws.mergeCells(r1, 1, r3, 1); ws.getCell(r1, 1).value = 'Day';

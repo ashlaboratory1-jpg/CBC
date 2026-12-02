@@ -34,54 +34,54 @@
 
   <!-- ===== ROSTER ===== -->
   <section id="tab-roster">
-    <div class="card rhead">
-      <div class="rh-top">
-        <div class="rh-title">
-          <div class="eyebrow">Weekly duty roster</div>
-          <h2 id="rhTitle">Roster</h2>
-          <div class="rh-meta" id="rhMeta"></div>
-        </div>
-        <div class="grow"></div>
-        <div class="rh-act">
-      <button class="btn" id="printBtn"><svg viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg><span class="hide-m">Print</span></button>
-      <button class="btn" id="xlsBtn"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13l4 5M12 13l-4 5"/></svg><span class="hide-m">Excel</span></button>
-      <button class="btn pri" id="editBtn" data-admin hidden><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span id="editTxt">Edit roster</span></button>
-        </div>
-      </div>
-      <div class="rh-bar">
-        <div class="seg" id="depts"></div>
-        <div class="vsel"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>
-          <select id="ver" aria-label="Roster version"></select></div>
-        <span id="verBadge"></span>
-        <div class="grow"></div>
-        <button class="badge" id="issBadge" hidden></button>
-        <div class="find"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
-          <input type="search" id="find" placeholder="Find a person…" list="staffList" autocomplete="off" aria-label="Find a person"></div>
-        <datalist id="staffList"></datalist>
-      </div>
-    </div>
-    <div class="kpis" id="kpis"></div>
+    <!-- one command bar: view mode on the left/right, edit mode swaps the right side -->
+    <div class="cmd" id="cmd">
+      <div class="seg" id="depts"></div>
+      <div class="vsel" title="Choose a roster version"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>
+        <select id="ver" aria-label="Roster version"></select></div>
+      <span id="verBadge"></span>
+      <button class="badge" id="issBadge" hidden></button>
 
-    <div class="editbar" id="editbar" hidden>
-      <span class="lbl"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Editing draft</span>
-      <button class="btn sm ic" id="undoBtn" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg></button>
-      <button class="btn sm ic" id="redoBtn" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 15-6.7L21 13"/></svg></button>
-      <span class="vsep"></span>
-      <button class="btn sm" id="swapBtn" title="Swap two people (S)"><svg viewBox="0 0 24 24"><path d="M7 16V4M3 8l4-4 4 4M17 8v12M21 16l-4 4-4-4"/></svg>Swap</button>
-      <span class="mini hide-m" id="editHint">Drag people from the staff list, click a cell to pick, click a person for options.</span>
       <div class="grow"></div>
-      <span class="save-st" id="saveSt"></span>
-      <button class="btn sm dan" id="discardBtn">Discard draft</button>
-      <button class="btn sm pri" id="publishBtn"><svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>Publish</button>
+
+      <div class="cmd-view" id="cmdView">
+        <div class="find"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input type="search" id="find" placeholder="Find a person  ( / )" list="staffList" autocomplete="off" aria-label="Find a person"></div>
+        <datalist id="staffList"></datalist>
+        <button class="btn" id="printBtn"><svg viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Print</button>
+        <button class="btn" id="xlsBtn"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13l4 5M12 13l-4 5"/></svg>Excel</button>
+        <button class="btn pri" id="editBtn" data-admin hidden><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span id="editTxt">Edit roster</span></button>
+      </div>
+
+      <div class="cmd-edit" id="editbar" hidden>
+        <span class="save-st" id="saveSt"></span>
+        <span class="vsep"></span>
+        <button class="btn ic" id="undoBtn" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg></button>
+        <button class="btn ic" id="redoBtn" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 15-6.7L21 13"/></svg></button>
+        <button class="btn" id="swapBtn" title="Swap two people (S)"><svg viewBox="0 0 24 24"><path d="M7 16V4M3 8l4-4 4 4M17 8v12M21 16l-4 4-4-4"/></svg>Swap</button>
+        <span class="vsep"></span>
+        <button class="btn ghost" id="closeEditBtn" title="Stop editing. The draft is kept and you can continue later.">Close</button>
+        <button class="btn dan" id="discardBtn">Discard</button>
+        <button class="btn pri" id="publishBtn"><svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>Publish</button>
+      </div>
     </div>
 
-    <div class="layout" id="layout">
-      <div class="card gridcard">
-        <div class="scroll" id="gridScroll"><div class="sk"></div></div>
+    <div class="hintbar" id="editHint" hidden></div>
+
+    <div class="stage" id="layout">
+      <div class="fitbox" id="fitbox">
+        <div class="paper" id="paper">
+          <header class="ph" id="paperHead"></header>
+          <div class="gridwrap" id="gridScroll"><div class="sk"></div></div>
+          <footer class="pf-sig" id="paperFoot"></footer>
+        </div>
       </div>
-      <aside class="side" id="side" hidden>
-        <div class="card"><div class="hd"><span>Staff</span><input type="search" id="palFind" placeholder="Filter…" aria-label="Filter staff"></div><div class="pal" id="pal"></div></div>
-        <div class="card"><div class="hd"><span>Issues</span><span id="issCount"></span></div><div class="issues" id="issues"></div></div>
+      <aside class="drawer" id="side" hidden>
+        <div class="dhd"><b>Staff</b><input type="search" id="palFind" placeholder="Filter…" aria-label="Filter staff"></div>
+        <div class="dsub">Drag a name onto the roster. <span class="cnt ok">6/6</span> = duties this week.</div>
+        <div class="pal" id="pal"></div>
+        <div class="dhd"><b>Checks</b><span id="issCount"></span></div>
+        <div class="issues" id="issues"></div>
       </aside>
     </div>
     <div class="card person" id="person" hidden></div>
