@@ -1,4 +1,50 @@
-# Roster Management — Build Plan (draft v1)
+# Roster Management
+
+## Setup (one time, about 5 minutes)
+
+1. **Create the tables.** In Supabase, open **SQL Editor → New query**, paste all of
+   [`supabase/roster_schema.sql`](supabase/roster_schema.sql) and click **Run**.
+   - This creates the `roster_*` tables, the security rules and the save/publish functions.
+   - It loads your staff and the current rosters from Aurora_Roster.xlsx:
+     - Sample Collection from 01 Dec 2026 (plus the 01 Oct 2026 version as history)
+     - Laboratory from 05 Dec 2026
+   - It's safe to run again. The `reports` table is untouched.
+2. **Create the admin login.** In Supabase, open **Authentication → Users → Add user → Create new user**.
+   - Email: `ash.laboratory1@gmail.com`
+   - Choose a password and tick **Auto Confirm User**.
+   - Only emails listed in the `roster_admins` table can edit. To add another admin, run:
+     `insert into roster_admins values ('someone@example.com');`
+3. **Open `roster.html`,** or click **Roster** in the AutoLab header. Viewing needs no login. Use **Admin login** to edit.
+
+To try the roster without touching the database, open `roster.html?demo`. Demo data is stored only in that browser.
+
+## How it works
+
+- **View (everyone):**
+  - Pick Sample Collection or Laboratory, then a version from the dropdown.
+  - "Find a person" highlights one person's duties and shows their week.
+  - Print gives the A4 landscape layout with logo and signatories.
+  - Excel exports the roster plus a summary sheet.
+- **Edit (admin):** **Edit roster** creates a draft, copied from the roster you are looking at.
+  - **Drag** people from the Staff list into cells, between cells, onto Day off, or onto **Bench**. Bench means temporarily off: leave, training, sick.
+  - **Click a cell** to pick people with search. **Click a person** to add a timing note, move them to Day off, bench them, swap them or remove them.
+  - **Swap** (or the S key): click two people to exchange them.
+  - Undo/Redo (Ctrl+Z / Ctrl+Y). Drafts save automatically.
+  - **Publish:** set the effective date. If warnings remain, a reason is required. Versions older than 6 months are deleted on publish, but the roster in force is always kept.
+- **Checks:**
+  - Post coverage: each post's min/max staff per day.
+  - Weekly balance: duties against the person's target (default 6) plus 1 day off. Extra duties show as "double", and bench days reduce the target.
+  - Someone on duty on their day off, or rostered while benched, shows as an error.
+  - Combined posts (one person on two posts in the same shift) count as one duty.
+- **Summary tab:** per person Morning / Evening / Night / Other / Off / Bench / Duty / Target / Double, across departments.
+- **Staff tab:** everyone can view, admins edit. Validation covers unique name, Bangladeshi mobile format, unique Emp ID, joining date not in the future, and at least one department.
+- **Settings tab (admin):**
+  - Departments, shifts (name, time, colour) and posts (min/max), signatories.
+  - Import a roster tab from an .xlsx file as a draft.
+
+---
+
+# Original build plan
 
 Adds a **Roster** module next to the existing **AutoLab** page, on the same Supabase project.
 It replaces the `Aurora_Roster` Google Sheet (Final Collection, Final Lab, Employee/summary tabs).
@@ -108,12 +154,10 @@ The visual style is the current AutoLab look: emerald theme, cards, toasts. It's
 
 Each phase is tested with Playwright screenshots on desktop and mobile.
 
-## 7. Open points
+## 7. Resolved
 
-1. **Supabase access.** This cloud session can't reach `supabase.co`. Choose one:
-   - (a) I write the SQL file and you run it in the SQL editor.
-   - (b) You let me allow that host in this environment, so I can verify against the real DB.
-2. **Admin account(s):** which email(s) should be admins?
-3. **Mobile numbers are public.** Viewing needs no login, so anyone with the app URL can see staff mobile numbers. Is that OK, or should mobiles be admin-only?
-4. **History:** should versions older than 6 months be hidden (kept in the DB) or deleted?
-5. **Rest rules are off.** Night → next-day Morning (e.g. Fahim, Sakin) won't be flagged. Is that OK?
+- **Database:** you run the SQL file yourself (`supabase/roster_schema.sql`).
+- **Admin:** `ash.laboratory1@gmail.com`. Only admins log in; the rest of the app needs no login.
+- **Staff fields:** all of them, including mobile numbers, are visible to everyone.
+- **History:** versions older than 6 months are deleted when a new version is published.
+- **Rest rules:** not checked, as requested.

@@ -1,0 +1,1219 @@
+/* Aurora Duty Roster — roster.html
+   Data: Supabase (same project as AutoLab). Everyone can view; only admins (Supabase Auth + roster_admins) edit.
+   Add ?demo to the URL to run against a local, browser-only copy of the data. */
+'use strict';
+const SB = 'https://wdmvigllyymdhmpscoxt.supabase.co', KEY = 'sb_publishable_sQsc0qxL2Aqh7rrhnYCALg_VEfsYpSF';
+const HOSPITAL = { name: 'AURORA SPECIALIZED HOSPITAL LTD.', address: '19/1 Kakrail, Dhaka-1000' };
+const DAYS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thurs', 'Fri'];
+const DAYS_LONG = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+const DEMO = new URLSearchParams(location.search).has('demo');
+
+/* ====================================================================== helpers */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uuid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : r & 3 | 8).toString(16) });
+const clone = o => JSON.parse(JSON.stringify(o));
+const by = k => (a, b) => (a[k] ?? 0) - (b[k] ?? 0);
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms) } };
+const pad = n => String(n).padStart(2, '0');
+const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const dateOf = iso => { const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d) };
+const todayIso = () => isoOf(new Date());
+const fmtDate = iso => iso ? dateOf(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+const dmy = iso => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '';
+const todayWd = () => (new Date().getDay() + 1) % 7;           // JS Sun=0 → Sat=0 … Fri=6
+const nextSaturday = fromIso => { const d = dateOf(fromIso); d.setDate(d.getDate() + 1); while (d.getDay() !== 6) d.setDate(d.getDate() + 1); return isoOf(d) };
+const ICON = {
+  link: '<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+};
+
+function toast(msg, opt = {}) {
+  const t = $('toast'); clearTimeout(toast.t);
+  t.className = opt.err ? 'err' : ''; t.innerHTML = esc(msg);
+  if (opt.action) { const b = document.createElement('button'); b.textContent = opt.action; b.onclick = () => { t.classList.remove('s'); opt.onAction() }; t.appendChild(b) }
+  requestAnimationFrame(() => t.classList.add('s'));
+  toast.t = setTimeout(() => t.classList.remove('s'), opt.ms || (opt.err ? 5000 : 2600));
+}
+const errMsg = e => (e && (e.message || e.error_description || e.hint)) || String(e);
+
+/* modal: returns a promise resolved by close(value) */
+let modalResolve = null;
+function modal(html, { wide = false, onOpen } = {}) {
+  const box = $('modalBox'); box.className = 'card modal' + (wide ? ' wide' : ''); box.innerHTML = html;
+  $('modal').classList.add('s');
+  const f = box.querySelector('[autofocus]') || box.querySelector('input,select,textarea,button.pri');
+  setTimeout(() => f && f.focus(), 30);
+  onOpen && onOpen(box);
+  return new Promise(r => modalResolve = r);
+}
+function closeModal(v) { $('modal').classList.remove('s'); const r = modalResolve; modalResolve = null; r && r(v) }
+$('modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(null) });
+async function confirmBox(title, body, okText = 'Confirm', danger = false) {
+  const r = modal(`<div class="mh"><h2>${esc(title)}</h2></div><div>${body}</div>
+    <div class="mf"><button class="btn" data-x>Cancel</button><button class="btn ${danger ? 'dan' : 'pri'}" data-ok>${esc(okText)}</button></div>`);
+  $('modalBox').querySelector('[data-x]').onclick = () => closeModal(false);
+  $('modalBox').querySelector('[data-ok]').onclick = () => closeModal(true);
+  return !!(await r);
+}
+
+/* ====================================================================== data layer */
+function supabaseApi() {
+  const sb = supabase.createClient(SB, KEY, { auth: { persistSession: true, storageKey: 'roster-auth' } });
+  const q = async p => { const { data, error } = await p; if (error) throw error; return data };
+  return {
+    async meta() {
+      const [departments, shifts, posts, staff, staffDepts, signatories] = await Promise.all([
+        q(sb.from('roster_departments').select('*').order('sort')),
+        q(sb.from('roster_shifts').select('*').order('sort')),
+        q(sb.from('roster_posts').select('*').order('sort')),
+        q(sb.from('roster_staff').select('*').order('display_name')),
+        q(sb.from('roster_staff_departments').select('*')),
+        q(sb.from('roster_signatories').select('*').order('sort'))]);
+      return { departments, shifts, posts, staff, staffDepts, signatories };
+    },
+    versions: () => q(sb.from('roster_versions').select('*').order('effective_from', { ascending: false }).order('published_at', { ascending: false, nullsFirst: true })),
+    async version(id) {
+      const [assignments, bench] = await Promise.all([
+        q(sb.from('roster_assignments').select('weekday,post_id,staff_id,timing_note,sort').eq('version_id', id).order('sort')),
+        q(sb.from('roster_bench').select('weekday,staff_id,reason').eq('version_id', id))]);
+      return { assignments, bench };
+    },
+    createDraft: (deptId, eff, note) => q(sb.from('roster_versions').insert({ department_id: deptId, effective_from: eff, status: 'draft', note }).select().single()),
+    saveDraft: (id, data, eff, note) => q(sb.rpc('roster_save_draft', { p_version: id, p_assignments: data.assignments, p_bench: data.bench, p_effective: eff || null, p_note: note ?? null })),
+    publish: (id, eff, reason, warnings, note) => q(sb.rpc('roster_publish', { p_version: id, p_effective: eff, p_reason: reason || null, p_warnings: warnings, p_note: note ?? null })),
+    deleteVersion: id => q(sb.from('roster_versions').delete().eq('id', id)),
+    upsert: (table, row, onConflict) => q(sb.from(table).upsert(row, onConflict ? { onConflict } : undefined).select()),
+    remove: (table, match) => q(sb.from(table).delete().match(match)),
+    count: (table, match) => sb.from(table).select('*', { count: 'exact', head: true }).match(match).then(r => { if (r.error) throw r.error; return r.count }),
+    async signIn(email, password) { const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw error },
+    signOut: () => sb.auth.signOut(),
+    async user() { const { data } = await sb.auth.getSession(); return data.session ? data.session.user : null },
+    isAdmin: () => q(sb.rpc('roster_is_admin')),
+    onAuth(cb) { sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN' || ev === 'SIGNED_OUT') cb() }) },
+  };
+}
+
+/* Browser-only copy of the database, for ?demo (same behaviour as the SQL functions). */
+function demoApi() {
+  const K = 'roster_demo_db_v1', UK = 'roster_demo_user';
+  const load = () => { try { const d = JSON.parse(localStorage.getItem(K)); if (d && d.departments) return d } catch (e) { } return clone(window.ROSTER_DEMO_SEED) };
+  let db = load();
+  const save = () => localStorage.setItem(K, JSON.stringify(db));
+  const T = { roster_departments: 'departments', roster_shifts: 'shifts', roster_posts: 'posts', roster_staff: 'staff', roster_staff_departments: 'staff_departments', roster_signatories: 'signatories', roster_versions: 'versions' };
+  const wait = v => new Promise(r => setTimeout(() => r(clone(v)), 60));
+  const match = (r, m) => Object.entries(m).every(([k, v]) => r[k] === v);
+  const admin = () => { if (!localStorage.getItem(UK)) throw new Error('Only roster admins can edit') };
+  const cascade = () => {   // emulate ON DELETE CASCADE
+    const ids = k => new Set(db[k].map(r => r.id));
+    let d = ids('departments'); db.shifts = db.shifts.filter(s => d.has(s.department_id)); db.signatories = db.signatories.filter(s => d.has(s.department_id)); db.versions = db.versions.filter(v => d.has(v.department_id));
+    let s = ids('shifts'); db.posts = db.posts.filter(p => s.has(p.shift_id));
+    let p = ids('posts'), v = ids('versions'), st = ids('staff');
+    db.assignments = db.assignments.filter(a => v.has(a.version_id) && st.has(a.staff_id) && (a.post_id == null || p.has(a.post_id)));
+    db.bench = db.bench.filter(b => v.has(b.version_id) && st.has(b.staff_id));
+    db.staff_departments = db.staff_departments.filter(x => d.has(x.department_id) && st.has(x.staff_id));
+  };
+  return {
+    meta: () => wait({ departments: [...db.departments].sort(by('sort')), shifts: [...db.shifts].sort(by('sort')), posts: [...db.posts].sort(by('sort')), staff: [...db.staff].sort((a, b) => a.display_name.localeCompare(b.display_name)), staffDepts: db.staff_departments, signatories: [...db.signatories].sort(by('sort')) }),
+    versions: () => wait([...db.versions].sort((a, b) => b.effective_from.localeCompare(a.effective_from) || String(b.published_at || '9').localeCompare(String(a.published_at || '9')))),
+    version: id => wait({ assignments: db.assignments.filter(a => a.version_id === id).sort(by('sort')), bench: db.bench.filter(b => b.version_id === id) }),
+    async createDraft(deptId, eff, note) {
+      admin(); if (db.versions.some(v => v.department_id === deptId && v.status === 'draft')) throw new Error('A draft already exists for this department');
+      const v = { id: uuid(), department_id: deptId, effective_from: eff, status: 'draft', note, publish_reason: null, published_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+      db.versions.push(v); save(); return wait(v);
+    },
+    async saveDraft(id, data, eff, note) {
+      admin(); const v = db.versions.find(x => x.id === id); if (!v || v.status !== 'draft') throw new Error('Draft not found');
+      db.assignments = db.assignments.filter(a => a.version_id !== id).concat(data.assignments.map(a => ({ ...a, id: uuid(), version_id: id })));
+      db.bench = db.bench.filter(b => b.version_id !== id).concat(data.bench.map(b => ({ ...b, id: uuid(), version_id: id })));
+      if (eff) v.effective_from = eff; if (note != null) v.note = note; v.updated_at = new Date().toISOString(); save(); return wait(v.updated_at);
+    },
+    async publish(id, eff, reason, warnings, note) {
+      admin(); const v = db.versions.find(x => x.id === id); if (!v || v.status !== 'draft') throw new Error('Draft not found');
+      if (warnings > 0 && !String(reason || '').trim()) throw new Error(`A reason is required to publish with ${warnings} warning(s)`);
+      Object.assign(v, { status: 'published', effective_from: eff, publish_reason: reason || null, published_at: new Date().toISOString() }); if (note != null) v.note = note;
+      const t = todayIso(), lim = dateOf(t); lim.setMonth(lim.getMonth() - 6); const limIso = isoOf(lim);
+      const pub = db.versions.filter(x => x.department_id === v.department_id && x.status === 'published');
+      const inForce = pub.filter(x => x.effective_from <= t).sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0];
+      const del = pub.filter(x => x.effective_from < limIso && x !== inForce).map(x => x.id);
+      db.versions = db.versions.filter(x => !del.includes(x.id)); cascade(); save(); return wait(del.length);
+    },
+    async deleteVersion(id) { admin(); db.versions = db.versions.filter(v => v.id !== id); cascade(); save(); return wait(null) },
+    async upsert(table, row) {
+      admin(); const k = T[table], rows = Array.isArray(row) ? row : [row];
+      for (const r of rows) {
+        if (k === 'staff_departments') { if (!db[k].some(x => match(x, r))) db[k].push({ ...r }); continue }
+        const i = db[k].findIndex(x => x.id === r.id);
+        if (i >= 0) Object.assign(db[k][i], r); else db[k].push({ id: uuid(), ...r });
+      }
+      save(); return wait(rows);
+    },
+    async remove(table, m) { admin(); const k = T[table]; db[k] = db[k].filter(x => !match(x, m)); cascade(); save(); return wait(null) },
+    async count(table, m) { const k = table === 'roster_assignments' ? 'assignments' : T[table]; return db[k].filter(x => match(x, m)).length },
+    async signIn(email, password) { if (!/^\S+@\S+\.\S+$/.test(email) || !password) throw new Error('Enter an email and password'); localStorage.setItem(UK, email) },
+    async signOut() { localStorage.removeItem(UK) },
+    async user() { const e = localStorage.getItem(UK); return e ? { email: e } : null },
+    async isAdmin() { return !!localStorage.getItem(UK) },
+    onAuth() { },
+    reset() { localStorage.removeItem(K); db = load() },
+  };
+}
+
+/* ====================================================================== state */
+const api = DEMO ? null : supabaseApi();   // demo api is created after the seed script loads
+let API = api;
+const S = {
+  meta: null, versions: [], cache: {},        // cache: versionId → {assignments, bench}
+  deptId: null, verId: null, data: { assignments: [], bench: [] },
+  admin: false, user: null, editing: false,
+  undo: [], redo: [], swapMode: false, swapSel: null, find: null,
+  saveState: 'saved', tab: 'roster',
+};
+const M = {};   // indexes rebuilt from S.meta
+function index() {
+  const m = S.meta;
+  M.staff = new Map(m.staff.map(s => [s.id, s]));
+  M.shift = new Map(m.shifts.map(s => [s.id, s]));
+  M.post = new Map(m.posts.map(p => [p.id, p]));
+  M.dept = new Map(m.departments.map(d => [d.id, d]));
+  M.staffDepts = new Map();
+  for (const x of m.staffDepts) { if (!M.staffDepts.has(x.staff_id)) M.staffDepts.set(x.staff_id, new Set()); M.staffDepts.get(x.staff_id).add(x.department_id) }
+}
+const dept = () => M.dept.get(S.deptId);
+const shiftsOf = deptId => S.meta.shifts.filter(s => s.department_id === deptId).sort(by('sort'));
+const postsOf = shiftId => S.meta.posts.filter(p => p.shift_id === shiftId).sort(by('sort'));
+const columns = deptId => shiftsOf(deptId).flatMap(s => postsOf(s.id).map(p => ({ post: p, shift: s })));
+const staffName = id => (M.staff.get(id) || { display_name: '(removed)' }).display_name;
+const deptsOfStaff = id => M.staffDepts.get(id) || new Set();
+const deptStaff = deptId => S.meta.staff.filter(s => s.active && deptsOfStaff(s.id).has(deptId)).sort((a, b) => a.display_name.localeCompare(b.display_name));
+const cat = shift => /night/i.test(shift.name) ? 'N' : /even/i.test(shift.name) ? 'E' : /morn/i.test(shift.name) ? 'M' : 'O';
+const curVer = () => S.versions.find(v => v.id === S.verId);
+const deptVersions = deptId => S.versions.filter(v => v.department_id === deptId && (v.status === 'published' || S.admin));
+function inForce(deptId) {
+  const pub = S.versions.filter(v => v.department_id === deptId && v.status === 'published');
+  const t = todayIso();
+  return pub.filter(v => v.effective_from <= t).sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0]
+    || pub.sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] || null;
+}
+function verStatus(v) {
+  if (!v) return null;
+  if (v.status === 'draft') return { t: 'Draft', c: 'draft' };
+  const f = inForce(v.department_id);
+  if (f && f.id === v.id) return v.effective_from > todayIso() ? { t: 'Upcoming', c: 'info' } : { t: 'In force', c: 'ok' };
+  return v.effective_from > todayIso() ? { t: 'Upcoming', c: 'info' } : { t: 'Past', c: '' };
+}
+async function versionData(id) {
+  if (id === S.verId) return S.data;
+  if (!S.cache[id]) S.cache[id] = await API.version(id);
+  return S.cache[id];
+}
+/* Assignments of other departments (in force, or draft if it is being edited) for staff in several departments. */
+async function otherDeptData() {
+  const out = [];
+  for (const d of S.meta.departments) {
+    if (d.id === S.deptId) continue;
+    const v = inForce(d.id); if (!v) continue;
+    const data = await versionData(v.id);
+    data.assignments.forEach(a => out.push({ ...a, _dept: d.id }));
+  }
+  return out;
+}
+
+/* ====================================================================== validation */
+function analyse(data, deptId, other = []) {
+  const cols = columns(deptId), people = new Map(), cells = new Map(), list = [];
+  const P = id => { if (!people.has(id)) people.set(id, { id, duty: new Set(), off: new Set(), bench: new Set(), M: 0, E: 0, N: 0, O: 0, other: 0, conflicts: [] }); return people.get(id) };
+  deptStaff(deptId).forEach(s => P(s.id));
+  const add = (a, foreign) => {
+    const p = P(a.staff_id);
+    if (a.post_id == null) { p.off.add(a.weekday); return }
+    const post = M.post.get(a.post_id); if (!post) return;
+    const sh = M.shift.get(post.shift_id), k = a.weekday + '|' + sh.id;
+    if (!p.duty.has(k)) { p.duty.add(k); p[cat(sh)]++; if (foreign) p.other++ }
+  };
+  data.assignments.forEach(a => add(a, false));
+  other.filter(a => people.has(a.staff_id) && deptsOfStaff(a.staff_id).size > 1).forEach(a => add(a, true));
+  data.bench.forEach(b => P(b.staff_id).bench.add(b.weekday));
+  // coverage
+  for (let wd = 0; wd < 7; wd++) for (const { post, shift } of cols) {
+    const n = new Set(data.assignments.filter(a => a.weekday === wd && a.post_id === post.id).map(a => a.staff_id)).size;
+    const k = wd + '|' + post.id, c = { n, min: post.min_staff, max: post.max_staff, state: n < post.min_staff ? 'under' : n > post.max_staff ? 'over' : '' };
+    cells.set(k, c);
+    if (c.state === 'under') list.push({ sev: 'warn', kind: 'cov', key: k, html: `<b>${DAYS[wd]} · ${esc(shift.name)}</b> ${esc(post.name)}: ${n ? n + ' of ' : 'no staff, needs '}${post.min_staff}` });
+    if (c.state === 'over') list.push({ sev: 'warn', kind: 'cov', key: k, html: `<b>${DAYS[wd]} · ${esc(shift.name)}</b> ${esc(post.name)}: ${n} staff, max ${post.max_staff}` });
+  }
+  // weekly balance
+  for (const p of people.values()) {
+    const s = M.staff.get(p.id); if (!s) continue;
+    const target = Math.max(0, (s.duty_target ?? 6) - p.bench.size);
+    p.target = target; p.duties = p.duty.size; p.double = Math.max(0, p.duties - target);
+    const dutyDays = new Set([...p.duty].map(k => +k.split('|')[0]));
+    for (const wd of p.off) if (dutyDays.has(wd)) p.conflicts.push(`on duty on day off (${DAYS[wd]})`);
+    for (const wd of p.bench) if (dutyDays.has(wd) || p.off.has(wd)) p.conflicts.push(`benched but rostered (${DAYS[wd]})`);
+    const nm = `<b>${esc(s.display_name)}</b>`;
+    p.conflicts.forEach(c => list.push({ sev: 'err', kind: 'bal', staff: p.id, html: `${nm}: ${esc(c)}` }));
+    if (!s.active && (p.duties || p.off.size)) list.push({ sev: 'warn', kind: 'bal', staff: p.id, html: `${nm} is inactive but rostered` });
+    if (p.duties > target) list.push({ sev: 'info', kind: 'bal', staff: p.id, html: `${nm}: ${p.duties} duties, <b>+${p.duties - target} double</b> (target ${target})` });
+    else if (p.duties < target) list.push({ sev: 'warn', kind: 'bal', staff: p.id, html: `${nm}: ${p.duties} of ${target} duties` });
+    if (!p.off.size && !p.bench.size && s.active) list.push({ sev: 'warn', kind: 'bal', staff: p.id, html: `${nm}: no day off this week` });
+    p.state = p.conflicts.length ? 'err' : (!p.off.size && !p.bench.size) || p.duties < target ? 'warn' : p.duties > target ? 'info' : 'ok';
+  }
+  const rank = { err: 0, warn: 1, info: 2 };
+  list.sort((a, b) => rank[a.sev] - rank[b.sev]);
+  return { people, cells, list, warnings: list.filter(i => i.sev !== 'info').length, doubles: list.filter(i => i.sev === 'info').length };
+}
+
+/* ====================================================================== roster grid */
+let A = null, OTHER = [];   // current analysis, other-department assignments
+async function refreshAnalysis() { OTHER = await otherDeptData(); A = analyse(S.data, S.deptId, OTHER) }
+
+function chipHtml(a, i, combinedWith) {
+  const cls = ['chip'];
+  if (S.find) cls.push(a.staff_id === S.find ? 'hl' : 'dim');
+  if (S.swapSel && S.swapSel.t === 'a' && S.swapSel.i === i) cls.push('sel');
+  const lk = combinedWith ? `<i class="lk" title="Combined post: also on ${esc(combinedWith)} (counted as one duty)">${ICON.link}</i>` : '';
+  return `<span class="${cls.join(' ')}" data-a="${i}" data-s="${a.staff_id}">${esc(staffName(a.staff_id))}${a.timing_note ? `<small>${esc(a.timing_note)}</small>` : ''}${lk}</span>`;
+}
+function benchChipHtml(b, i) {
+  const cls = ['chip', 'bench'];
+  if (S.find) cls.push(b.staff_id === S.find ? 'hl' : 'dim');
+  if (S.swapSel && S.swapSel.t === 'b' && S.swapSel.i === i) cls.push('sel');
+  return `<span class="${cls.join(' ')}" data-b="${i}" data-s="${b.staff_id}" title="${esc(b.reason || 'Benched')}">${esc(staffName(b.staff_id))}${b.reason ? `<small>${esc(b.reason)}</small>` : ''}</span>`;
+}
+
+function renderGrid() {
+  const d = dept(), wrap = $('gridScroll');
+  if (!d) { wrap.innerHTML = '<div class="empty">No departments yet.' + (S.admin ? ' Add one in Settings.' : '') + '</div>'; return }
+  const v = curVer();
+  if (!v) { wrap.innerHTML = `<div class="empty">No roster published for ${esc(d.name)} yet.${S.admin ? '<br><br><button class="btn pri" onclick="startEdit()">Create the first roster</button>' : ''}</div>`; return }
+  const shifts = shiftsOf(d.id), cols = columns(d.id), showBench = S.editing || S.data.bench.length > 0, tw = todayWd();
+  const st = s => `style="background:${esc(s.color)}"`;
+  let h = '<table class="grid" id="grid"><thead><tr class="r1"><th class="day" rowspan="3">Day</th>';
+  shifts.forEach(s => { const n = postsOf(s.id).length; if (n) h += `<th colspan="${n}" ${st(s)}>${esc(s.name)}</th>` });
+  h += '<th class="offh" rowspan="3">Day off</th>' + (showBench ? '<th class="benchh" rowspan="3" title="Temporarily benched (leave, training…)">Bench</th>' : '') + '</tr><tr class="r2">';
+  shifts.forEach(s => { const n = postsOf(s.id).length; if (n) h += `<th colspan="${n}" ${st(s)}>${esc(s.time_label || '')}</th>` });
+  h += '</tr><tr class="r3">';
+  cols.forEach(c => h += `<th ${st(c.shift)}>${esc(c.post.name)}</th>`);
+  h += '</tr></thead><tbody>';
+  const idx = S.data.assignments.map((a, i) => [a, i]);
+  for (let wd = 0; wd < 7; wd++) {
+    h += `<tr class="${wd === tw ? 'today' : ''}"><th class="day">${DAYS[wd]}</th>`;
+    const dayA = idx.filter(([a]) => a.weekday === wd);
+    for (const { post, shift } of cols) {
+      const k = wd + '|' + post.id, c = A && A.cells.get(k), here = dayA.filter(([a]) => a.post_id === post.id).sort((x, y) => x[0].sort - y[0].sort);
+      const chips = here.map(([a, i]) => {
+        const other = dayA.find(([b]) => b.staff_id === a.staff_id && b.post_id && b.post_id !== post.id && M.post.get(b.post_id) && M.post.get(b.post_id).shift_id === shift.id);
+        return chipHtml(a, i, other && M.post.get(other[0].post_id).name);
+      }).join('');
+      const need = c && c.state === 'under' && S.editing ? `<span class="need" title="Minimum ${c.min}">${c.n}/${c.min}</span>` : '';
+      h += `<td class="cell ${c ? c.state : ''}" data-k="${k}" title="${esc(post.name)} · ${DAYS_LONG[wd]}${c && c.state ? ` — ${c.n} staff (min ${c.min}, max ${c.max})` : ''}">${need}<div class="lst" data-k="${k}">${chips || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
+    }
+    const off = dayA.filter(([a]) => a.post_id == null).sort((x, y) => x[0].sort - y[0].sort).map(([a, i]) => chipHtml(a, i)).join('');
+    h += `<td class="cell offc" data-k="${wd}|off"><div class="lst" data-k="${wd}|off">${off || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
+    if (showBench) {
+      const bn = S.data.bench.map((b, i) => [b, i]).filter(([b]) => b.weekday === wd).map(([b, i]) => benchChipHtml(b, i)).join('');
+      h += `<td class="cell benchc" data-k="${wd}|bench"><div class="lst" data-k="${wd}|bench">${bn}</div></td>`;
+    }
+    h += '</tr>';
+  }
+  wrap.innerHTML = h + '</tbody></table>';
+  if (S.editing) bindSortables();
+  renderPrintParts();
+}
+
+function renderPrintParts() {
+  const d = dept(), v = curVer(); if (!d || !v) return;
+  $('phead').innerHTML = `<img src="assets/aurora-logo.png" alt=""><div class="ph-c"><div class="hn">${esc(HOSPITAL.name)}</div><div class="ha">${esc(HOSPITAL.address)}</div><div class="ht">${esc(d.title || d.name)}</div></div>
+    <div class="ef">Effective from: ${dmy(v.effective_from)}${v.status === 'draft' ? '<br>(DRAFT)' : ''}</div><img src="assets/iso-badge.png" alt="">`;
+  $('pfoot').innerHTML = S.meta.signatories.filter(s => s.department_id === d.id).sort(by('sort'))
+    .map(s => `<div><b>${esc(s.name)}</b>${esc(s.designation || '')}</div>`).join('');
+}
+
+/* ====================================================================== toolbar / side panel */
+function renderToolbar() {
+  $('depts').innerHTML = S.meta.departments.map(d => `<button data-d="${d.id}" class="${d.id === S.deptId ? 'act' : ''}">${esc(d.name)}</button>`).join('');
+  const vs = deptVersions(S.deptId);
+  $('ver').innerHTML = vs.length ? vs.map(v => {
+    const s = verStatus(v);
+    return `<option value="${v.id}" ${v.id === S.verId ? 'selected' : ''}>${v.status === 'draft' ? '✎ Draft · from ' : 'From '}${fmtDate(v.effective_from)}${s && v.status !== 'draft' && s.t !== 'Past' ? ' · ' + s.t : ''}</option>`;
+  }).join('') : '<option>No versions</option>';
+  $('ver').disabled = !vs.length;
+  const s = verStatus(curVer());
+  $('verBadge').innerHTML = s ? `<span class="badge ${s.c}">${s.t}</span>` : '';
+  const draft = S.versions.find(v => v.department_id === S.deptId && v.status === 'draft');
+  $('editBtn').hidden = !S.admin || S.editing;
+  $('editTxt').textContent = draft ? 'Continue draft' : 'Edit roster';
+  $('editbar').hidden = !S.editing;
+  $('layout').classList.toggle('editing', S.editing);
+  $('side').hidden = !S.editing;
+  $('undoBtn').disabled = !S.undo.length; $('redoBtn').disabled = !S.redo.length;
+  $('swapBtn').classList.toggle('on', S.swapMode);
+  document.body.classList.toggle('swap-on', S.swapMode);
+  $('editHint').textContent = S.swapMode ? (S.swapSel ? 'Now click the person to swap with.' : 'Swap: click the first person.') : 'Drag people from the staff list, click a cell to pick, click a person for options.';
+  const ib = $('issBadge');
+  if (A && curVer()) {
+    ib.hidden = false;
+    ib.className = 'badge ' + (A.list.some(i => i.sev === 'err') ? 'err' : A.warnings ? 'warn' : 'ok');
+    ib.textContent = A.warnings ? `⚠ ${A.warnings} issue${A.warnings > 1 ? 's' : ''}` : '✓ No issues';
+    ib.title = A.doubles ? `${A.doubles} people on double duty` : '';
+  } else ib.hidden = true;
+  $('staffList').innerHTML = S.meta.staff.map(s => `<option value="${esc(s.display_name)}">`).join('');
+  renderSaveState();
+}
+
+let palSortable = null;
+function renderSide() {
+  if (!S.editing) return;
+  const f = $('palFind').value.trim().toLowerCase();
+  const mine = deptStaff(S.deptId), ids = new Set(mine.map(s => s.id));
+  const others = S.meta.staff.filter(s => s.active && !ids.has(s.id));
+  const row = s => {
+    const p = A.people.get(s.id) || { duties: 0, target: s.duty_target, off: new Set(), state: 'warn' };
+    const txt = `${p.duties}/${p.target}${p.duties > p.target ? ` +${p.duties - p.target}` : ''} · ${p.off.size} off`;
+    return `<div class="pr" data-s="${s.id}" data-pal="1" title="Drag onto the roster"><span class="chip">${esc(s.display_name)}</span><span class="cnt ${p.state || ''}" title="Duties / target · days off">${txt}</span></div>`;
+  };
+  const flt = l => l.filter(s => !f || s.display_name.toLowerCase().includes(f));
+  const a = flt(mine), b = flt(others);
+  $('pal').innerHTML = (a.length ? a.map(row).join('') : '<div class="empty">No staff in this department.</div>') +
+    (b.length ? `<div class="grp">Other departments</div>` + b.map(row).join('') : '');
+  if (palSortable) palSortable.destroy();
+  palSortable = Sortable.create($('pal'), { group: { name: 'r', pull: 'clone', put: false }, sort: false, draggable: '.pr', emptyInsertThreshold: 0, delay: 150, delayOnTouchOnly: true, ghostClass: 'ghost', animation: 120 });
+  const iss = A.list;
+  $('issCount').innerHTML = iss.length ? `<span class="badge ${iss.some(i => i.sev === 'err') ? 'err' : A.warnings ? 'warn' : 'info'}">${A.warnings} warning${A.warnings === 1 ? '' : 's'}${A.doubles ? ` · ${A.doubles} double` : ''}</span>` : '<span class="badge ok">All good</span>';
+  $('issues').innerHTML = iss.length ? iss.map((x, i) => `<button class="iss ${x.sev}" data-i="${i}"><span class="ic">${x.sev === 'err' ? '!' : x.sev === 'warn' ? '!' : '+'}</span><span>${x.html}</span></button>`).join('')
+    : `<div class="ok-note">${ICON.check} Every post is covered and everyone has a balanced week.</div>`;
+}
+$('issues').addEventListener('click', e => {
+  const b = e.target.closest('.iss'); if (!b) return;
+  const it = A.list[+b.dataset.i];
+  if (it.key) flashCell(it.key); else if (it.staff) setFind(it.staff);
+});
+$('palFind').addEventListener('input', () => renderSide());
+function flashCell(k) {
+  const td = document.querySelector(`td.cell[data-k="${k}"]`); if (!td) return;
+  td.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+  td.classList.remove('flash'); void td.offsetWidth; td.classList.add('flash');
+}
+
+function setFind(id) {
+  S.find = id || null; $('find').value = id ? staffName(id) : '';
+  renderGrid(); renderPerson();
+}
+function renderPerson() {
+  const el = $('person'), id = S.find;
+  if (!id || !A) { el.hidden = true; return }
+  const s = M.staff.get(id), p = A.people.get(id); if (!s) { el.hidden = true; return }
+  let days = '';
+  for (let wd = 0; wd < 7; wd++) {
+    const mine = S.data.assignments.filter(a => a.weekday === wd && a.staff_id === id);
+    const bn = S.data.bench.find(b => b.weekday === wd && b.staff_id === id);
+    const duty = mine.filter(a => a.post_id).map(a => { const po = M.post.get(a.post_id), sh = po && M.shift.get(po.shift_id); return sh ? `${esc(sh.name)}${sh.time_label ? ' <span class="mini">' + esc(sh.time_label) + '</span>' : ''}<br><span class="mini">${esc(po.name)}${a.timing_note ? ' · ' + esc(a.timing_note) : ''}</span>` : '' });
+    const off = mine.some(a => !a.post_id);
+    days += `<div class="d ${bn ? 'bn' : off && !duty.length ? 'off' : ''}"><b>${DAYS[wd]}</b>${duty.join('<hr style="border:0;border-top:1px dashed #e5e7eb;margin:3px 0">') || (bn ? 'Benched' + (bn.reason ? ' · ' + esc(bn.reason) : '') : off ? 'Day off' : '<span class="mini">—</span>')}</div>`;
+  }
+  const st = p ? `<span class="badge ${p.state === 'ok' ? 'ok' : p.state}">${p.duties}/${p.target} duties${p.double ? ` · +${p.double} double` : ''} · ${p.off.size} off</span>` : '';
+  el.innerHTML = `<div><div class="eyebrow">This week</div><h3>${esc(s.display_name)}</h3>${st}</div><div class="wk">${days}</div><button class="btn sm" onclick="setFind(null)">Clear</button>`;
+  el.hidden = false;
+}
+$('find').addEventListener('input', e => {
+  const v = e.target.value.trim().toLowerCase();
+  if (!v) return setFind(null);
+  const s = S.meta.staff.find(x => x.display_name.toLowerCase() === v);
+  if (s) setFind(s.id);
+});
+
+/* ====================================================================== editing */
+function snapshot() { S.undo.push(JSON.stringify(S.data)); if (S.undo.length > 100) S.undo.shift(); S.redo = [] }
+function normalise() {
+  const seen = new Set();
+  S.data.assignments = S.data.assignments.filter(a => { const k = a.weekday + '|' + (a.post_id || 'off') + '|' + a.staff_id; if (seen.has(k)) return false; seen.add(k); return true });
+  const groups = {};
+  S.data.assignments.forEach(a => { const k = a.weekday + '|' + (a.post_id || 'off'); (groups[k] = groups[k] || []).push(a) });
+  Object.values(groups).forEach(g => g.sort((x, y) => x.sort - y.sort).forEach((a, i) => a.sort = i));
+  const sb = new Set();
+  S.data.bench = S.data.bench.filter(b => { const k = b.weekday + '|' + b.staff_id; if (sb.has(k)) return false; sb.add(k); return true });
+}
+async function mutate(fn) {
+  snapshot(); fn(); normalise(); S.dirty = true;
+  await afterChange(); scheduleSave();
+}
+async function afterChange() { A = analyse(S.data, S.deptId, OTHER); renderToolbar(); renderGrid(); renderSide(); renderPerson() }
+function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.data)); S.data = JSON.parse(S.undo.pop()); S.dirty = true; afterChange(); scheduleSave() }
+function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.data)); S.data = JSON.parse(S.redo.pop()); S.dirty = true; afterChange(); scheduleSave() }
+
+const parseKey = k => { const [wd, p] = k.split('|'); return { wd: +wd, post: p === 'off' ? null : p === 'bench' ? 'bench' : p } };
+function defaultNote(staffId, postId) {
+  const s = M.staff.get(staffId); if (!s || !s.default_timing || !postId) return null;
+  return s.default_timing;
+}
+/* place staff into target cell key at index (null = end) */
+function place(staffId, key, index, note) {
+  const t = parseKey(key);
+  if (t.post === 'bench') {
+    S.data.assignments = S.data.assignments.filter(a => !(a.weekday === t.wd && a.staff_id === staffId));
+    S.data.bench.push({ weekday: t.wd, staff_id: staffId, reason: null });
+    return;
+  }
+  S.data.bench = S.data.bench.filter(b => !(b.weekday === t.wd && b.staff_id === staffId));
+  if (S.data.assignments.some(a => a.weekday === t.wd && a.post_id === t.post && a.staff_id === staffId)) return;
+  const cell = S.data.assignments.filter(a => a.weekday === t.wd && a.post_id === t.post).sort((x, y) => x.sort - y.sort);
+  const pos = index == null ? cell.length : Math.min(index, cell.length);
+  cell.forEach((a, i) => a.sort = i < pos ? i : i + 1);
+  S.data.assignments.push({ weekday: t.wd, post_id: t.post, staff_id: staffId, timing_note: note === undefined ? defaultNote(staffId, t.post) : note, sort: pos });
+}
+
+let sortables = [];
+function bindSortables() {
+  sortables.forEach(s => s.destroy()); sortables = [];
+  document.querySelectorAll('#grid .lst').forEach(el => sortables.push(Sortable.create(el, {
+    group: { name: 'r', pull: true, put: true }, draggable: '.chip', animation: 120, emptyInsertThreshold: 24, delay: 150, delayOnTouchOnly: true,
+    ghostClass: 'ghost', filter: '.ph', disabled: S.swapMode,
+    onAdd: ev => setTimeout(() => onDrop(ev), 0),
+    onUpdate: ev => setTimeout(() => onDrop(ev), 0),
+  })));
+}
+function onDrop(ev) {
+  const it = ev.item, to = ev.to.dataset.k, sid = it.dataset.s;
+  const dropIndex = [...ev.to.children].filter(x => x.classList.contains('chip') || x === it).indexOf(it);
+  if (it.dataset.pal) { it.remove(); return mutate(() => place(sid, to, dropIndex)) }
+  if (it.dataset.b != null) { const b = S.data.bench[+it.dataset.b]; return mutate(() => { S.data.bench = S.data.bench.filter(x => x !== b); place(b.staff_id, to, dropIndex) }) }
+  const a = S.data.assignments[+it.dataset.a];
+  mutate(() => {
+    const from = a.weekday + '|' + (a.post_id || 'off');
+    S.data.assignments = S.data.assignments.filter(x => x !== a);
+    if (from === to) { S.data.assignments.push(a); const cell = S.data.assignments.filter(x => x.weekday === a.weekday && x.post_id === a.post_id && x !== a).sort((x, y) => x.sort - y.sort); cell.splice(dropIndex, 0, a); cell.forEach((x, i) => x.sort = i); return }
+    const t = parseKey(to);
+    place(a.staff_id, to, dropIndex, a.post_id && t.post && t.post !== 'bench' ? a.timing_note : undefined);
+  });
+}
+
+/* ---- popovers ---- */
+function openPop(anchor, html, onBind) {
+  const p = $('pop'); p.innerHTML = html; p.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = 300;
+  let left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+  let top = r.bottom + 6; const h = Math.min(p.offsetHeight, innerHeight * .7);
+  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 6);
+  p.style.left = left + 'px'; p.style.top = top + 'px';
+  onBind && onBind(p);
+}
+function closePop() { $('pop').hidden = true; $('pop').innerHTML = '' }
+document.addEventListener('mousedown', e => { if (!$('pop').hidden && !e.target.closest('#pop') && !e.target.closest('td.cell')) closePop() });
+
+function cellLabel(k) {
+  const t = parseKey(k);
+  if (t.post === null) return { title: 'Day off', sub: DAYS_LONG[t.wd] };
+  if (t.post === 'bench') return { title: 'Bench', sub: DAYS_LONG[t.wd] };
+  const po = M.post.get(t.post), sh = M.shift.get(po.shift_id);
+  return { title: `${sh.name} · ${po.name}`, sub: `${DAYS_LONG[t.wd]}${sh.time_label ? ' · ' + sh.time_label : ''} · min ${po.min_staff}, max ${po.max_staff}` };
+}
+function openPicker(td) {
+  const k = td.dataset.k, t = parseKey(k), L = cellLabel(k);
+  const render = (p, f = '') => {
+    const inCell = new Set(t.post === 'bench' ? S.data.bench.filter(b => b.weekday === t.wd).map(b => b.staff_id) : S.data.assignments.filter(a => a.weekday === t.wd && a.post_id === t.post).map(a => a.staff_id));
+    const mine = deptStaff(S.deptId), ids = new Set(mine.map(s => s.id));
+    const others = S.meta.staff.filter(s => s.active && !ids.has(s.id));
+    const ff = s => !f || s.display_name.toLowerCase().includes(f.toLowerCase());
+    const opt = s => {
+      const today = S.data.assignments.filter(a => a.weekday === t.wd && a.staff_id === s.id && !(a.post_id === t.post));
+      const bn = S.data.bench.some(b => b.weekday === t.wd && b.staff_id === s.id) && t.post !== 'bench';
+      const pp = A.people.get(s.id);
+      let meta = today.map(a => a.post_id ? M.shift.get(M.post.get(a.post_id).shift_id).name : 'Day off').join(', ');
+      if (bn) meta = 'Benched';
+      const cnt = pp ? `${pp.duties}/${pp.target}` : '';
+      return `<button class="opt ${inCell.has(s.id) ? 'in' : ''}" data-s="${s.id}"><span class="ck">${ICON.check}</span>${esc(s.display_name)}<span class="meta ${meta ? 'warn' : ''}">${esc(meta || '')}${meta && cnt ? ' · ' : ''}${cnt}</span></button>`;
+    };
+    const a = mine.filter(ff), b = others.filter(ff);
+    p.querySelector('.pb').innerHTML = (a.map(opt).join('') || '<div class="empty">No match</div>') + (b.length && f ? '<div class="lbl2">Other departments</div>' + b.map(opt).join('') : '');
+  };
+  openPop(td, `<div class="ph2"><b>${esc(L.title)}</b><span>${esc(L.sub)}</span></div>
+    <div style="padding:9px 12px 0"><input type="search" placeholder="Search to add…" style="width:100%" id="pkf" autocomplete="off"></div>
+    <div class="pb"></div><div class="pf"><span class="mini">Click to add or remove · Enter adds the first match</span></div>`, p => {
+    render(p); const inp = p.querySelector('#pkf'); setTimeout(() => inp.focus(), 20);
+    inp.oninput = () => render(p, inp.value.trim());
+    inp.onkeydown = e => { if (e.key === 'Enter') { const b = p.querySelector('.opt'); b && b.click(); inp.value = ''; render(p) } if (e.key === 'Escape') closePop() };
+    p.querySelector('.pb').onclick = async e => {
+      const b = e.target.closest('.opt'); if (!b) return;
+      const sid = b.dataset.s, isIn = b.classList.contains('in');
+      await mutate(() => {
+        if (isIn) { if (t.post === 'bench') S.data.bench = S.data.bench.filter(x => !(x.weekday === t.wd && x.staff_id === sid)); else S.data.assignments = S.data.assignments.filter(x => !(x.weekday === t.wd && x.post_id === t.post && x.staff_id === sid)) }
+        else place(sid, k);
+      });
+      render(p, inp.value.trim());
+    };
+  });
+}
+
+function openChipMenu(chip) {
+  const isB = chip.dataset.b != null, i = +(isB ? chip.dataset.b : chip.dataset.a);
+  const item = isB ? S.data.bench[i] : S.data.assignments[i]; if (!item) return;
+  const s = M.staff.get(item.staff_id), wd = item.weekday;
+  const where = isB ? 'Bench' : item.post_id ? (() => { const po = M.post.get(item.post_id); return M.shift.get(po.shift_id).name + ' · ' + po.name })() : 'Day off';
+  openPop(chip, `<div class="ph2"><b>${esc(s ? s.display_name : '?')}</b><span>${DAYS_LONG[wd]} · ${esc(where)}</span></div>
+    <div class="pb">
+      ${isB ? `<label class="fld"><span>Reason</span><input type="text" id="cmNote" value="${esc(item.reason || '')}" placeholder="e.g. Leave, Training, Sick" maxlength="40"></label>`
+      : item.post_id ? `<label class="fld"><span>Timing note</span><input type="text" id="cmNote" value="${esc(item.timing_note || '')}" placeholder="e.g. 3 pm – 11 pm" maxlength="40"><span class="hint">Shown under the name when hours differ from the shift.</span></label>` : ''}
+    </div>
+    <div class="pf">
+      ${!isB && item.post_id ? '<button class="btn sm" data-act="off">Move to Day off</button>' : ''}
+      ${!isB ? '<button class="btn sm" data-act="bench">Bench today</button>' : ''}
+      <button class="btn sm" data-act="swap">Swap…</button>
+      <button class="btn sm" data-act="find">Show week</button>
+      <button class="btn sm dan" data-act="rm">${isB ? 'Remove from bench' : 'Remove'}</button>
+    </div>`, p => {
+    const note = p.querySelector('#cmNote');
+    if (note) {
+      setTimeout(() => note.focus(), 20);
+      const commit = () => { const v = note.value.trim() || null; const cur = isB ? item.reason : item.timing_note; if (v !== (cur || null)) mutate(() => { isB ? item.reason = v : item.timing_note = v }) };
+      note.onkeydown = e => { if (e.key === 'Enter') { commit(); closePop() } if (e.key === 'Escape') closePop() };
+      note.onblur = commit;
+    }
+    p.querySelector('.pf').onclick = e => {
+      const act = e.target.closest('[data-act]'); if (!act) return; const a = act.dataset.act;
+      if (note) note.onblur = null;
+      closePop();
+      if (a === 'rm') mutate(() => { if (isB) S.data.bench = S.data.bench.filter(x => x !== item); else S.data.assignments = S.data.assignments.filter(x => x !== item) });
+      if (a === 'off') mutate(() => { S.data.assignments = S.data.assignments.filter(x => x !== item); place(item.staff_id, wd + '|off', null, null) });
+      if (a === 'bench') benchPerson(item.staff_id, wd);
+      if (a === 'swap') { S.swapMode = true; S.swapSel = { t: isB ? 'b' : 'a', i }; renderToolbar(); renderGrid() }
+      if (a === 'find') setFind(item.staff_id);
+    };
+  });
+}
+async function benchPerson(staffId, wd) {
+  const n = S.data.assignments.filter(a => a.weekday === wd && a.staff_id === staffId).length;
+  const r = await modal(`<div class="mh"><div><div class="eyebrow">Temporary bench</div><h2>Bench ${esc(staffName(staffId))} on ${DAYS_LONG[wd]}</h2></div></div>
+    <p class="sub">They will be taken off ${n} post${n === 1 ? '' : 's'} that day, which may leave a post uncovered until you fill it.</p>
+    <div class="form" style="margin-top:12px"><label class="fld full"><span>Reason</span><input type="text" id="bReason" placeholder="Leave, Training, Sick…" maxlength="40" list="benchReasons" autofocus>
+    <datalist id="benchReasons"><option value="Leave"><option value="Sick"><option value="Training"><option value="Official duty"></datalist></label></div>
+    <div class="mf"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>Bench</button></div>`, {
+    onOpen: b => { b.querySelector('[data-x]').onclick = () => closeModal(null); b.querySelector('[data-ok]').onclick = () => closeModal({ reason: b.querySelector('#bReason').value.trim() }); b.querySelector('#bReason').onkeydown = e => { if (e.key === 'Enter') b.querySelector('[data-ok]').click() } }
+  });
+  if (!r) return;
+  mutate(() => { place(staffId, wd + '|bench'); const b = S.data.bench.find(x => x.weekday === wd && x.staff_id === staffId); if (b) b.reason = r.reason || null });
+}
+function doSwap(a, b) {
+  const get = x => x.t === 'a' ? S.data.assignments[x.i] : S.data.bench[x.i];
+  const A1 = get(a), B1 = get(b); if (!A1 || !B1 || A1 === B1) return;
+  if (A1.staff_id === B1.staff_id) return toast('Pick a different person to swap with');
+  mutate(() => {
+    const sa = A1.staff_id, sb = B1.staff_id;
+    const na = a.t === 'a' ? A1.timing_note : null, nb = b.t === 'a' ? B1.timing_note : null;
+    A1.staff_id = sb; B1.staff_id = sa;
+    if (a.t === 'a' && b.t === 'a') { A1.timing_note = nb; B1.timing_note = na }
+  });
+  toast(`Swapped ${staffName(A1.staff_id)} ⇄ ${staffName(B1.staff_id)}`);
+}
+
+$('gridScroll').addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if (chip && !S.editing) { setFind(S.find === chip.dataset.s ? null : chip.dataset.s); return }
+  if (!S.editing) return;
+  if (chip) {
+    if (S.swapMode) {
+      const sel = { t: chip.dataset.b != null ? 'b' : 'a', i: +(chip.dataset.b ?? chip.dataset.a) };
+      if (!S.swapSel) { S.swapSel = sel; renderToolbar(); renderGrid() }
+      else { const first = S.swapSel; S.swapSel = null; S.swapMode = false; doSwap(first, sel); bindSortables() }
+      return;
+    }
+    return openChipMenu(chip);
+  }
+  const td = e.target.closest('td.cell');
+  if (td && !S.swapMode) openPicker(td);
+});
+
+/* ---- save / publish ---- */
+const scheduleSave = debounce(saveNow, 900);
+function renderSaveState() {
+  const el = $('saveSt'); if (!el) return;
+  const st = S.saveState;
+  el.className = 'save-st' + (st === 'error' ? ' err' : '');
+  el.innerHTML = st === 'saving' ? 'Saving…' : st === 'error' ? `Not saved <button class="btn sm" onclick="saveNow()">Retry</button>` : S.dirty ? 'Unsaved changes' : `${ICON.check} Saved`;
+}
+async function saveNow() {
+  if (!S.editing || !S.dirty) return true;
+  const v = curVer(); S.saveState = 'saving'; renderSaveState();
+  const payload = { assignments: S.data.assignments.map(a => ({ weekday: a.weekday, post_id: a.post_id, staff_id: a.staff_id, timing_note: a.timing_note, sort: a.sort })), bench: S.data.bench.map(b => ({ weekday: b.weekday, staff_id: b.staff_id, reason: b.reason })) };
+  const snap = JSON.stringify(S.data);
+  try { await API.saveDraft(v.id, payload); if (JSON.stringify(S.data) === snap) S.dirty = false; S.saveState = 'saved'; renderSaveState(); if (S.dirty) scheduleSave(); return true }
+  catch (e) { S.saveState = 'error'; renderSaveState(); toast('Could not save draft: ' + errMsg(e), { err: true }); return false }
+}
+addEventListener('beforeunload', e => { if (S.editing && (S.dirty || S.saveState === 'saving')) { e.preventDefault(); e.returnValue = '' } });
+
+async function startEdit() {
+  if (!S.admin) return;
+  let draft = S.versions.find(v => v.department_id === S.deptId && v.status === 'draft');
+  if (!draft) {
+    const base = curVer() || inForce(S.deptId);
+    const latest = S.versions.filter(v => v.department_id === S.deptId && v.status === 'published').map(v => v.effective_from).sort().pop();
+    const eff = nextSaturday(latest && latest > todayIso() ? latest : todayIso());
+    try {
+      draft = await API.createDraft(S.deptId, eff, base ? `Based on version from ${fmtDate(base.effective_from)}` : 'New roster');
+      const src = base ? await versionData(base.id) : { assignments: [], bench: [] };
+      await API.saveDraft(draft.id, clone(src), null, null);
+      S.versions = await API.versions(); S.cache = {};
+      toast(base ? `Draft created from the ${fmtDate(base.effective_from)} roster` : 'New draft created');
+    } catch (e) { return toast('Could not create draft: ' + errMsg(e), { err: true }) }
+  }
+  await selectVersion(draft.id);
+}
+async function discardDraft() {
+  if (!await confirmBox('Discard this draft?', '<p class="sub">All changes in this draft will be deleted. Published rosters are not affected.</p>', 'Discard draft', true)) return;
+  try { await API.deleteVersion(S.verId); S.dirty = false; S.versions = await API.versions(); S.editing = false; const f = inForce(S.deptId); await selectVersion(f ? f.id : null); toast('Draft discarded') }
+  catch (e) { toast('Could not discard: ' + errMsg(e), { err: true }) }
+}
+async function publish() {
+  if (!await saveNow()) return;
+  const v = curVer(), warn = A.list.filter(i => i.sev !== 'info'), dbl = A.list.filter(i => i.sev === 'info');
+  const same = S.versions.find(x => x.department_id === S.deptId && x.status === 'published' && x.effective_from === v.effective_from);
+  const html = `<div class="mh"><div><div class="eyebrow">${esc(dept().name)}</div><h2>Publish roster</h2></div></div>
+    <div class="form">
+      <label class="fld"><span>Effective from</span><input type="date" id="pEff" value="${v.effective_from}" required><span class="er" id="pEffEr"></span></label>
+      <label class="fld"><span>Note (optional)</span><input type="text" id="pNote" value="${esc(v.note || '')}" maxlength="120" placeholder="e.g. Winter roster"></label>
+    </div>
+    ${warn.length ? `<div class="callout warn"><b>${warn.length} warning${warn.length > 1 ? 's' : ''} still open.</b> You can publish anyway, but please give a reason.<ul>${warn.slice(0, 6).map(i => `<li>${i.html}</li>`).join('')}${warn.length > 6 ? `<li>…and ${warn.length - 6} more</li>` : ''}</ul></div>
+      <label class="fld"><span>Reason for publishing with warnings</span><textarea id="pReason" rows="2" maxlength="300" placeholder="e.g. Two staff on leave, covered by overtime"></textarea><span class="er" id="pReasonEr"></span></label>`
+      : `<div class="callout info">${ICON.check} No coverage or balance warnings.</div>`}
+    ${dbl.length ? `<p class="sub" style="margin-top:8px">${dbl.length} people have double duty (overtime) this week.</p>` : ''}
+    <p class="sub" style="margin-top:8px" id="pSame">${same ? `A roster effective ${fmtDate(same.effective_from)} already exists; this one will be shown as the newer version.` : ''}</p>
+    <p class="sub">Published versions older than 6 months are deleted automatically (the roster in force is always kept).</p>
+    <div class="mf"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>Publish</button></div>`;
+  const r = await modal(html, {
+    onOpen: b => {
+      b.querySelector('[data-x]').onclick = () => closeModal(null);
+      b.querySelector('[data-ok]').onclick = () => {
+        const eff = b.querySelector('#pEff'), rs = b.querySelector('#pReason'); let ok = true;
+        b.querySelector('#pEffEr').textContent = ''; eff.classList.remove('bad');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(eff.value)) { b.querySelector('#pEffEr').textContent = 'Choose a date'; eff.classList.add('bad'); ok = false }
+        if (rs) { rs.classList.remove('bad'); b.querySelector('#pReasonEr').textContent = ''; if (rs.value.trim().length < 5) { rs.classList.add('bad'); b.querySelector('#pReasonEr').textContent = 'Please write a short reason (at least 5 characters)'; ok = false } }
+        if (ok) closeModal({ eff: eff.value, reason: rs ? rs.value.trim() : null, note: b.querySelector('#pNote').value.trim() || null });
+      };
+    }
+  });
+  if (!r) return;
+  try {
+    const removed = await API.publish(v.id, r.eff, r.reason, warn.length, r.note);
+    S.editing = false; S.dirty = false; S.undo = []; S.redo = []; S.swapMode = false; S.swapSel = null;
+    S.versions = await API.versions(); S.cache = {};
+    await selectVersion(v.id);
+    toast(`Published · effective ${fmtDate(r.eff)}${removed ? ` · ${removed} old version${removed > 1 ? 's' : ''} removed` : ''}`);
+  } catch (e) { toast('Could not publish: ' + errMsg(e), { err: true }) }
+}
+
+/* ====================================================================== navigation */
+async function selectVersion(id) {
+  closePop();
+  if (S.editing && S.dirty) await saveNow();
+  S.verId = id; S.undo = []; S.redo = []; S.swapMode = false; S.swapSel = null; S.dirty = false; S.saveState = 'saved';
+  const v = curVer();
+  S.editing = !!(v && v.status === 'draft' && S.admin);
+  if (v) { $('gridScroll').innerHTML = '<div class="sk"></div>'; S.data = clone(S.cache[id] || await API.version(id)); S.cache[id] = clone(S.data) }
+  else S.data = { assignments: [], bench: [] };
+  await refreshAnalysis();
+  renderToolbar(); renderGrid(); renderSide(); renderPerson();
+  if (S.tab === 'summary') renderSummary();
+  const u = new URL(location); u.searchParams.set('dept', S.deptId || ''); history.replaceState(null, '', u);
+}
+async function selectDept(id) {
+  if (S.editing && S.dirty) await saveNow();
+  S.deptId = id; S.editing = false;
+  const v = inForce(id) || deptVersions(id)[0];
+  await selectVersion(v ? v.id : null);
+}
+$('depts').addEventListener('click', e => { const b = e.target.closest('[data-d]'); if (b && b.dataset.d !== S.deptId) selectDept(b.dataset.d) });
+$('ver').addEventListener('change', e => selectVersion(e.target.value));
+$('editBtn').onclick = startEdit;
+$('discardBtn').onclick = discardDraft;
+$('publishBtn').onclick = publish;
+$('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
+$('swapBtn').onclick = () => { S.swapMode = !S.swapMode; S.swapSel = null; closePop(); renderToolbar(); renderGrid() };
+$('issBadge').onclick = () => { if (S.editing) { $('issues').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return }
+  const L = A.list.filter(i => i.sev !== 'info');
+  modal(`<div class="mh"><h2>Roster check</h2><button class="btn ic" data-x>${ICON.x}</button></div>${L.length ? `<div class="callout warn"><ul>${L.map(i => `<li>${i.html}</li>`).join('')}</ul></div>` : '<div class="callout info">Every post is covered and everyone has a balanced week.</div>'}${A.doubles ? `<p class="sub">${A.doubles} people on double duty (overtime).</p>` : ''}`,
+    { onOpen: b => b.querySelector('[data-x]').onclick = () => closeModal() });
+};
+
+function showTab(t) {
+  if (t === 'settings' && !S.admin) t = 'roster';
+  S.tab = t;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('act', b.dataset.tab === t));
+  ['roster', 'summary', 'staff', 'settings'].forEach(x => $('tab-' + x).hidden = x !== t);
+  if (t === 'summary') renderSummary(); if (t === 'staff') renderStaff(); if (t === 'settings') renderSettings();
+  if (location.hash.slice(1) !== t) history.replaceState(null, '', location.pathname + location.search + (t === 'roster' ? '' : '#' + t));
+}
+$('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab) });
+
+addEventListener('keydown', e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
+  if (e.key === 'Escape') { if ($('modal').classList.contains('s')) closeModal(null); else if (!$('pop').hidden) closePop(); else if (S.swapMode) { S.swapMode = false; S.swapSel = null; renderToolbar(); renderGrid() } else if (S.find) setFind(null) }
+  if (typing || $('modal').classList.contains('s')) return;
+  if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo() }
+  if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
+  if (S.editing && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) $('swapBtn').click();
+  if (e.key === '/' && S.tab === 'roster') { e.preventDefault(); $('find').focus() }
+});
+
+/* ====================================================================== summary */
+let sumSort = { k: 'name', dir: 1 };
+async function renderSummary() {
+  const sel = $('sumDept'), cur = sel.value || 'all';
+  sel.innerHTML = '<option value="all">All departments</option>' + S.meta.departments.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('');
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'all';
+  const depts = sel.value === 'all' ? S.meta.departments : [M.dept.get(sel.value)];
+  // per department: the version on screen for the current department, otherwise the one in force
+  const basis = [], all = [];
+  for (const d of S.meta.departments) {
+    const v = d.id === S.deptId && curVer() ? curVer() : inForce(d.id);
+    if (!v) continue;
+    const data = await versionData(v.id);
+    if (depts.includes(d)) basis.push(`${esc(d.name)}: ${v.status === 'draft' ? 'draft' : 'from'} ${fmtDate(v.effective_from)}`);
+    data.assignments.forEach(a => all.push({ ...a, _dept: d.id })); data.bench.forEach(b => all.push({ ...b, _bench: 1, _dept: d.id }));
+  }
+  $('sumBasis').innerHTML = basis.join(' · ') || 'No published rosters';
+  const ids = new Set(depts.map(d => d.id));
+  const people = S.meta.staff.filter(s => [...deptsOfStaff(s.id)].some(x => ids.has(x)) || all.some(a => a.staff_id === s.id && ids.has(a._dept)));
+  const rows = people.map(s => {
+    const duty = new Set(), off = new Set(), bench = new Set(), c = { M: 0, E: 0, N: 0, O: 0 };
+    all.filter(a => a.staff_id === s.id).forEach(a => {
+      if (a._bench) return bench.add(a.weekday);
+      if (a.post_id == null) return off.add(a.weekday);
+      const po = M.post.get(a.post_id); if (!po) return; const sh = M.shift.get(po.shift_id), k = a.weekday + '|' + sh.id;
+      if (!duty.has(k)) { duty.add(k); c[cat(sh)]++ }
+    });
+    const target = Math.max(0, (s.duty_target ?? 6) - bench.size);
+    return { s, name: s.display_name, dept: [...deptsOfStaff(s.id)].map(x => M.dept.get(x)?.name).filter(Boolean).join(', '), ...c, off: off.size, bench: bench.size, duty: duty.size, target, double: duty.size - target };
+  });
+  const k = sumSort.k;
+  rows.sort((a, b) => (typeof a[k] === 'string' ? a[k].localeCompare(b[k]) : a[k] - b[k]) * sumSort.dir || a.name.localeCompare(b.name));
+  const H = [['name', 'Name'], ['dept', 'Department'], ['M', 'Morning'], ['E', 'Evening'], ['N', 'Night'], ['O', 'Other'], ['off', 'Off'], ['bench', 'Bench'], ['duty', 'Duty'], ['target', 'Target'], ['double', 'Double']];
+  const n = (v, cls = '') => `<td class="n ${cls} ${v === 0 && !cls ? 'zero' : ''}">${v}</td>`;
+  $('sumTable').innerHTML = `<thead><tr>${H.map(([k2, t]) => `<th class="s ${['name', 'dept'].includes(k2) ? '' : 'n'}" data-k="${k2}">${t}${sumSort.k === k2 ? (sumSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>` +
+    (rows.length ? rows.map(r => `<tr><td><b>${esc(r.name)}</b>${r.s.active ? '' : ' <span class="tag inact">inactive</span>'}</td><td>${esc(r.dept)}</td>${n(r.M)}${n(r.E)}${n(r.N)}${n(r.O)}${n(r.off, r.off === 0 && !r.bench ? 'bad' : '')}${n(r.bench)}${n(r.duty, r.duty !== r.target ? 'bad' : '')}${n(r.target)}${n(r.double, r.double > 0 ? 'good' : r.double < 0 ? 'bad' : '')}</tr>`).join('')
+      : '<tr><td colspan="11" class="empty">No staff</td></tr>') + '</tbody>';
+}
+$('sumDept').onchange = renderSummary;
+$('sumTable').addEventListener('click', e => { const th = e.target.closest('th[data-k]'); if (!th) return; sumSort = { k: th.dataset.k, dir: sumSort.k === th.dataset.k ? -sumSort.dir : 1 }; renderSummary() });
+$('sumPrint').onclick = () => printAs('p-summary');
+
+/* ====================================================================== staff */
+const BLOOD = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+function renderStaff() {
+  const sel = $('staffDept'), cur = sel.value || 'all';
+  sel.innerHTML = '<option value="all">All departments</option>' + S.meta.departments.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('') + '<option value="inactive">Inactive</option>';
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'all';
+  const f = $('staffFind').value.trim().toLowerCase();
+  const list = S.meta.staff.filter(s => {
+    if (sel.value === 'inactive') { if (s.active) return false } else if (sel.value !== 'all' && !deptsOfStaff(s.id).has(sel.value)) return false;
+    return !f || [s.display_name, s.full_name, s.emp_id, s.mobile, s.blood_group].some(x => String(x || '').toLowerCase().includes(f));
+  });
+  $('staffCount').textContent = `${list.length} of ${S.meta.staff.length} staff · ${S.meta.staff.filter(s => s.active).length} active`;
+  const tel = m => m ? `<a href="tel:${esc(m.replace(/[^\d+]/g, ''))}">${esc(m)}</a>` : '<span class="mini">—</span>';
+  $('staffTable').innerHTML = `<thead><tr><th>Name</th><th>Emp ID</th><th>Department</th><th>Mobile</th><th>Blood</th><th>Joined</th><th>Usual hours</th><th class="n">Target</th>${S.admin ? '<th></th>' : ''}</tr></thead><tbody>` +
+    (list.length ? list.map(s => `<tr><td><b>${esc(s.display_name)}</b>${s.full_name ? `<div class="mini">${esc(s.full_name)}</div>` : ''}${s.active ? '' : ' <span class="tag inact">inactive</span>'}</td>
+      <td>${esc(s.emp_id || '—')}</td><td>${[...deptsOfStaff(s.id)].map(x => `<span class="tag">${esc(M.dept.get(x)?.name || '')}</span>`).join('') || '<span class="mini">—</span>'}</td>
+      <td>${tel(s.mobile)}</td><td>${s.blood_group ? `<span class="tag" style="background:#fee2e2;color:#991b1b">${esc(s.blood_group)}</span>` : '—'}</td>
+      <td>${s.joining_date ? fmtDate(s.joining_date) : '—'}</td><td>${esc(s.default_timing || '—')}</td><td class="n">${s.duty_target}</td>
+      ${S.admin ? `<td><button class="btn sm" data-edit="${s.id}">Edit</button></td>` : ''}</tr>`).join('')
+      : `<tr><td colspan="9" class="empty">No staff match.</td></tr>`) + '</tbody>';
+}
+$('staffFind').oninput = renderStaff; $('staffDept').onchange = renderStaff;
+$('staffTable').addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) editStaff(M.staff.get(b.dataset.edit)) });
+$('addStaff').onclick = () => editStaff(null);
+
+async function editStaff(s) {
+  const isNew = !s; s = s || { display_name: '', duty_target: 6, active: true };
+  const myD = isNew ? new Set(S.deptId ? [S.deptId] : []) : deptsOfStaff(s.id);
+  const html = `<div class="mh"><div><div class="eyebrow">${isNew ? 'New staff member' : 'Edit staff'}</div><h2>${esc(s.display_name || 'Add staff')}</h2></div><button class="btn ic" data-x>${ICON.x}</button></div>
+  <form class="form" id="sf" novalidate>
+    <label class="fld"><span>Display name *</span><input type="text" name="display_name" value="${esc(s.display_name)}" maxlength="30" autofocus placeholder="As shown on the roster"><span class="er"></span></label>
+    <label class="fld"><span>Full name</span><input type="text" name="full_name" value="${esc(s.full_name || '')}" maxlength="80"><span class="er"></span></label>
+    <label class="fld"><span>Employee ID</span><input type="text" name="emp_id" value="${esc(s.emp_id || '')}" maxlength="20"><span class="er"></span></label>
+    <label class="fld"><span>Mobile</span><input type="tel" name="mobile" value="${esc(s.mobile || '')}" maxlength="16" placeholder="01XXXXXXXXX"><span class="er"></span></label>
+    <label class="fld"><span>Blood group</span><select name="blood_group"><option value="">—</option>${BLOOD.map(b => `<option ${s.blood_group === b ? 'selected' : ''}>${b}</option>`).join('')}</select><span class="er"></span></label>
+    <label class="fld"><span>Joining date</span><input type="date" name="joining_date" value="${esc(s.joining_date || '')}" max="${todayIso()}"><span class="er"></span></label>
+    <label class="fld"><span>Usual hours (optional)</span><input type="text" name="default_timing" value="${esc(s.default_timing || '')}" maxlength="40" placeholder="e.g. 3 pm – 11 pm"><span class="hint">Pre-filled as a timing note when assigned.</span><span class="er"></span></label>
+    <label class="fld"><span>Duties per week</span><input type="number" name="duty_target" value="${s.duty_target ?? 6}" min="0" max="14"><span class="hint">Normally 6 (+1 day off).</span><span class="er"></span></label>
+    <div class="fld full"><span>Departments *</span><div class="checks">${S.meta.departments.map(d => `<label><input type="checkbox" name="dept" value="${d.id}" ${myD.has(d.id) ? 'checked' : ''}>${esc(d.name)}</label>`).join('')}</div><span class="er" id="deptEr"></span></div>
+    <label class="fld full" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}> <span>Active (shown in the staff list when editing rosters)</span></label>
+  </form>
+  <div class="mf">${isNew ? '' : '<button class="btn dan" data-del style="margin-right:auto">Delete</button>'}<button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>${isNew ? 'Add staff' : 'Save'}</button></div>`;
+  const r = await modal(html, {
+    onOpen: b => {
+      b.querySelectorAll('[data-x]').forEach(x => x.onclick = () => closeModal(null));
+      const del = b.querySelector('[data-del]'); if (del) del.onclick = () => closeModal({ del: true });
+      b.querySelector('[data-ok]').onclick = () => {
+        const f = b.querySelector('#sf'), g = n => f.elements[n], val = n => g(n).value.trim();
+        f.querySelectorAll('.er').forEach(e => e.textContent = ''); f.querySelectorAll('.bad').forEach(e => e.classList.remove('bad'));
+        const bad = (n, m) => { const el = n === 'dept' ? b.querySelector('#deptEr') : g(n).parentElement.querySelector('.er'); el.textContent = m; if (n !== 'dept') g(n).classList.add('bad'); ok = false };
+        let ok = true;
+        const dn = val('display_name').replace(/\s+/g, ' ');
+        if (!dn) bad('display_name', 'Required');
+        else if (S.meta.staff.some(x => x.id !== s.id && x.display_name.toLowerCase() === dn.toLowerCase())) bad('display_name', 'Another staff member already uses this name');
+        else if (/[,()]/.test(dn)) bad('display_name', 'Commas and brackets are not allowed');
+        const mob = val('mobile').replace(/[\s-]/g, '');
+        if (mob && !/^(\+?880)?01[3-9]\d{8}$/.test(mob)) bad('mobile', 'Use a Bangladeshi mobile number, e.g. 01712345678');
+        const eid = val('emp_id');
+        if (eid && S.meta.staff.some(x => x.id !== s.id && (x.emp_id || '').toLowerCase() === eid.toLowerCase())) bad('emp_id', 'This Employee ID is already used');
+        const jd = val('joining_date'); if (jd && jd > todayIso()) bad('joining_date', 'Cannot be in the future');
+        const dt = +val('duty_target'); if (!Number.isInteger(dt) || dt < 0 || dt > 14) bad('duty_target', '0 – 14');
+        const depts = [...f.querySelectorAll('input[name=dept]:checked')].map(x => x.value);
+        if (!depts.length) bad('dept', 'Choose at least one department');
+        if (!ok) { const first = f.querySelector('.bad'); first && first.focus(); return }
+        closeModal({ row: { ...(isNew ? {} : { id: s.id }), display_name: dn, full_name: val('full_name') || null, emp_id: eid || null, mobile: mob || null, blood_group: val('blood_group') || null, joining_date: jd || null, default_timing: val('default_timing') || null, duty_target: dt, active: g('active').checked }, depts });
+      };
+    }
+  });
+  if (!r) return;
+  try {
+    if (r.del) {
+      const n = await API.count('roster_assignments', { staff_id: s.id });
+      if (!await confirmBox(`Delete ${s.display_name}?`, `<p class="sub">${n ? `They appear ${n} time${n > 1 ? 's' : ''} in saved rosters, and will be removed from all of them, including published history. <b>Marking them inactive is usually better.</b>` : 'They are not on any roster.'}</p>`, 'Delete', true)) return;
+      await API.remove('roster_staff', { id: s.id }); toast('Staff deleted');
+    } else {
+      const id = r.row.id || uuid(); r.row.id = id;
+      await API.upsert('roster_staff', r.row);
+      const had = isNew ? new Set() : deptsOfStaff(id);
+      for (const d of r.depts) if (!had.has(d)) await API.upsert('roster_staff_departments', { staff_id: id, department_id: d }, 'staff_id,department_id');
+      for (const d of had) if (!r.depts.includes(d)) await API.remove('roster_staff_departments', { staff_id: id, department_id: d });
+      toast(isNew ? `${r.row.display_name} added` : 'Saved');
+    }
+    await reloadMeta();
+  } catch (e) { toast('Could not save: ' + errMsg(e), { err: true }) }
+}
+async function reloadMeta() { S.meta = await API.meta(); index(); S.cache = {}; await refreshAnalysis(); renderToolbar(); renderGrid(); renderSide(); renderPerson(); if (S.tab === 'staff') renderStaff(); if (S.tab === 'settings') renderSettings(); if (S.tab === 'summary') renderSummary() }
+
+/* ====================================================================== settings (admin) */
+const TBL = { d: 'roster_departments', s: 'roster_shifts', p: 'roster_posts', g: 'roster_signatories' };
+const rowsOf = t => ({ d: S.meta.departments, s: S.meta.shifts, p: S.meta.posts, g: S.meta.signatories })[t];
+function renderSettings() {
+  if (!S.admin) return;
+  const inp = (t, r, f, attrs = '') => `<input ${attrs} data-t="${t}" data-id="${r.id}" data-f="${f}" value="${esc(r[f] ?? '')}">`;
+  const mv = (t, r) => `<span class="mv"><button class="btn sm ic" title="Move up" data-mv="${t}|${r.id}|-1">${ICON.up}</button><button class="btn sm ic" title="Move down" data-mv="${t}|${r.id}|1">${ICON.down}</button></span>`;
+  const del = (t, r, what) => `<button class="btn sm ic dan" title="Delete ${what}" data-del="${t}|${r.id}">${ICON.trash}</button>`;
+  $('settings').innerHTML = S.meta.departments.map(d => `
+    <div class="card dept-card">
+      <div class="row" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+        <label class="fld" style="flex:1;min-width:180px"><span>Department name</span>${inp('d', d, 'name', 'type="text" maxlength="40"')}</label>
+        <label class="fld" style="flex:2;min-width:220px"><span>Title printed on the roster</span>${inp('d', d, 'title', 'type="text" maxlength="80"')}</label>
+        ${mv('d', d)}${del('d', d, 'department')}
+      </div>
+      <h3 style="margin-top:16px">Shifts &amp; posts <span class="mini">· min/max = staff needed per post each day</span></h3>
+      ${shiftsOf(d.id).map(s => `<div class="shift-box">
+        <div class="shift-row" style="background:${esc(s.color)}55">
+          <input type="color" data-t="s" data-id="${s.id}" data-f="color" value="${esc(s.color)}" title="Colour">
+          ${inp('s', s, 'name', 'type="text" class="w-name" maxlength="30" placeholder="Shift name" aria-label="Shift name"')}
+          ${inp('s', s, 'time_label', 'type="text" class="w-time" maxlength="30" placeholder="7 am – 3 pm" aria-label="Shift time"')}
+          ${mv('s', s)}<button class="btn sm" data-add="p|${s.id}">${ICON.plus}Post</button>${del('s', s, 'shift')}
+        </div>
+        ${postsOf(s.id).map(p => `<div class="post-row">
+          ${inp('p', p, 'name', 'type="text" class="w-name" maxlength="50" placeholder="Post name" aria-label="Post name"')}
+          <span class="mini">min</span>${inp('p', p, 'min_staff', 'type="number" class="w-num" min="0" max="20" aria-label="Minimum staff"')}
+          <span class="mini">max</span>${inp('p', p, 'max_staff', 'type="number" class="w-num" min="0" max="20" aria-label="Maximum staff"')}
+          ${mv('p', p)}${del('p', p, 'post')}
+        </div>`).join('') || '<div class="post-row mini">No posts yet</div>'}
+      </div>`).join('')}
+      <button class="btn sm" style="margin-top:10px" data-add="s|${d.id}">${ICON.plus}Add shift</button>
+      <h3 style="margin-top:18px">Signatories <span class="mini">· printed at the bottom</span></h3>
+      ${S.meta.signatories.filter(g => g.department_id === d.id).sort(by('sort')).map(g => `<div class="post-row" style="padding-left:12px">
+        ${inp('g', g, 'name', 'type="text" class="w-name" maxlength="60" placeholder="Name"')}${inp('g', g, 'designation', 'type="text" class="w-name" maxlength="90" placeholder="Designation"')}${mv('g', g)}${del('g', g, 'signatory')}</div>`).join('')}
+      <button class="btn sm" style="margin-top:8px" data-add="g|${d.id}">${ICON.plus}Add signatory</button>
+    </div>`).join('') + `
+    <div class="card dept-card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1"><h3>Add a department</h3><div class="sub">e.g. Radiology, Pharmacy. It gets its own roster.</div></div><button class="btn pri" data-add="d|">${ICON.plus}Add department</button></div></div>
+    <div class="card dept-card"><h3>Import from Excel</h3><div class="sub" style="margin-bottom:10px">Load a roster tab from an Aurora_Roster .xlsx file (e.g. "Final Lab"). It becomes a <b>draft</b> you can check before publishing. Columns are matched to the posts above, left to right, with the last column as Day off.</div>
+      <label class="drop" id="drop"><input type="file" accept=".xlsx" id="xlsIn" hidden>Drop an .xlsx file here or <b>click to choose</b></label></div>
+    ${DEMO ? '<div class="card dept-card"><h3>Demo data</h3><button class="btn dan" onclick="API.reset();location.reload()">Reset demo data</button></div>' : ''}`;
+  const drop = $('drop'), fin = $('xlsIn');
+  fin.onchange = () => fin.files[0] && importXlsx(fin.files[0]);
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('ov') }; drop.ondragleave = () => drop.classList.remove('ov');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('ov'); const f = e.dataTransfer.files[0]; f && importXlsx(f) };
+}
+$('settings').addEventListener('change', async e => {
+  const el = e.target.closest('[data-t]'); if (!el) return;
+  const t = el.dataset.t, row = { ...rowsOf(t).find(r => r.id === el.dataset.id) }, f = el.dataset.f;
+  let v = el.type === 'number' ? +el.value : el.value.trim();
+  el.classList.remove('bad');
+  if ((f === 'name') && !v) { el.classList.add('bad'); return toast('Name is required', { err: true }) }
+  if (el.type === 'number' && (!Number.isInteger(v) || v < 0 || v > 20)) { el.classList.add('bad'); return toast('Use a whole number 0–20', { err: true }) }
+  row[f] = v === '' ? null : v;
+  if (t === 'p' && row.min_staff > row.max_staff) { el.classList.add('bad'); return toast('Minimum cannot be more than maximum', { err: true }) }
+  try { await API.upsert(TBL[t], row); toast('Saved'); await reloadMeta() } catch (er) { toast('Could not save: ' + errMsg(er), { err: true }) }
+});
+$('settings').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mv],[data-del],[data-add]'); if (!b) return;
+  try {
+    if (b.dataset.mv) {
+      const [t, id, dir] = b.dataset.mv.split('|'), r = rowsOf(t).find(x => x.id === id);
+      const sib = rowsOf(t).filter(x => t === 'd' || (t === 's' || t === 'g' ? x.department_id === r.department_id : x.shift_id === r.shift_id)).sort(by('sort'));
+      const i = sib.indexOf(r), j = i + +dir; if (j < 0 || j >= sib.length) return;
+      [sib[i], sib[j]] = [sib[j], sib[i]];
+      await API.upsert(TBL[t], sib.map((x, k) => ({ ...x, sort: k })));
+    }
+    if (b.dataset.del) {
+      const [t, id] = b.dataset.del.split('|'), r = rowsOf(t).find(x => x.id === id);
+      let body = '<p class="sub">This cannot be undone.</p>';
+      if (t === 'p') { const n = await API.count('roster_assignments', { post_id: id }); if (n) body = `<div class="callout warn">${n} assignment${n > 1 ? 's' : ''} in saved rosters (including published history) use this post and will be removed.</div>` }
+      if (t === 's') body = `<div class="callout warn">All posts in this shift, and their assignments in every saved roster, will be removed.</div>`;
+      if (t === 'd') body = `<div class="callout err">The department, its shifts, posts and <b>all its roster versions</b> will be deleted. Staff are kept.</div>`;
+      if (!await confirmBox(`Delete ${r.name}?`, body, 'Delete', true)) return;
+      await API.remove(TBL[t], { id });
+      if (t === 'd' && S.deptId === id) S.deptId = null;
+    }
+    if (b.dataset.add) {
+      const [t, parent] = b.dataset.add.split('|');
+      const next = l => l.reduce((m, x) => Math.max(m, x.sort ?? 0), -1) + 1;
+      if (t === 'd') {
+        const d = { id: uuid(), name: 'New department', title: 'Duty Roster', sort: next(S.meta.departments) };
+        await API.upsert(TBL.d, d);
+        const sh = { id: uuid(), department_id: d.id, name: 'Morning', time_label: '8 am – 3 pm', color: '#E2FFED', sort: 0 };
+        await API.upsert(TBL.s, sh); await API.upsert(TBL.p, { id: uuid(), shift_id: sh.id, name: 'General', min_staff: 1, max_staff: 3, sort: 0 });
+      }
+      if (t === 's') { const sh = { id: uuid(), department_id: parent, name: 'New shift', time_label: '', color: '#F1F5F9', sort: next(shiftsOf(parent)) }; await API.upsert(TBL.s, sh); await API.upsert(TBL.p, { id: uuid(), shift_id: sh.id, name: 'General', min_staff: 1, max_staff: 3, sort: 0 }) }
+      if (t === 'p') await API.upsert(TBL.p, { id: uuid(), shift_id: parent, name: 'New post', min_staff: 1, max_staff: 3, sort: next(postsOf(parent)) });
+      if (t === 'g') await API.upsert(TBL.g, { id: uuid(), department_id: parent, name: 'Name', designation: '', sort: next(S.meta.signatories.filter(g => g.department_id === parent)) });
+    }
+    await reloadMeta();
+    if (!S.deptId && S.meta.departments[0]) { S.versions = await API.versions(); await selectDept(S.meta.departments[0].id) }
+  } catch (er) { toast('Could not save: ' + errMsg(er), { err: true }) }
+});
+
+/* ====================================================================== Excel import / export */
+let excelP = null;
+const loadExcel = () => excelP || (excelP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'vendor/exceljs.min.js'; s.onload = res; s.onerror = () => { excelP = null; rej(new Error('Could not load the Excel library')) }; document.head.appendChild(s) }));
+function normTime(t) {
+  const ts = [...t.matchAll(/(\d{1,2})(?:[.:](\d{2}))?\s*(am|pm)?/gi)];
+  if (ts.length !== 2) return t.trim();
+  let [a, b] = ts.map(m => [m[1], m[2], (m[3] || '').toLowerCase()]);
+  if (!a[2] && b[2]) a[2] = b[2];
+  const f = ([h, m, ap]) => h + (m && m !== '00' ? ':' + m : '') + (ap ? ' ' + ap : '');
+  return f(a) + ' – ' + f(b);
+}
+function parseCellText(v) {
+  const out = [];
+  for (let tok of String(v || '').split(/[,\n+]/)) {
+    tok = tok.trim(); if (!tok || /^day\s*off$/i.test(tok) || /^[.\s]+$/.test(tok)) continue;
+    let m = tok.match(/^\((.*)\)$/); if (m && out.length) { out[out.length - 1].note = normTime(m[1]); continue }
+    m = tok.match(/^(.*?)\s*\((.*)\)$/);
+    out.push({ name: (m ? m[1] : tok).replace(/\s+/g, ' ').trim(), note: m ? normTime(m[2]) : null });
+  }
+  return out;
+}
+const cellText = c => { const v = c.value; if (v == null) return ''; if (v.richText) return v.richText.map(r => r.text).join(''); if (v instanceof Date) return v; if (typeof v === 'object' && 'result' in v) return v.result ?? ''; return c.text ?? String(v) };
+function matchStaff(name) {
+  const n = name.toLowerCase(), all = S.meta.staff;
+  return all.find(s => s.display_name.toLowerCase() === n) || (() => { const c = all.filter(s => s.display_name.toLowerCase().startsWith(n + ' ') || n.startsWith(s.display_name.toLowerCase() + ' ')); return c.length === 1 ? c[0] : null })();
+}
+async function importXlsx(file) {
+  if (!/\.xlsx$/i.test(file.name)) return toast('Please choose an .xlsx file', { err: true });
+  if (file.size > 15e6) return toast('File is too large (max 15 MB)', { err: true });
+  let wb;
+  try { await loadExcel(); wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer()) } catch (e) { return toast('Could not read the file: ' + errMsg(e), { err: true }) }
+  const sheets = wb.worksheets.filter(ws => { let n = 0; ws.eachRow(r => { if (/^(sat|sun|mon|tue|wed|thu|fri)/i.test(String(cellText(r.getCell(1))).trim())) n++ }); return n >= 7 });
+  if (!sheets.length) return toast('No roster tab found (need a Day column with Sat … Fri)', { err: true });
+  const guess = d => sheets.find(ws => ws.state !== 'hidden' && new RegExp(d.name.split(' ').pop().slice(0, 4), 'i').test(ws.name)) || sheets[0];
+  const parse = (ws, deptId) => {
+    const cols = columns(deptId), rows = [];
+    ws.eachRow((r, i) => { if (/^(sat|sun|mon|tue|wed|thu|fri)/i.test(String(cellText(r.getCell(1))).trim())) rows.push(i) });
+    let eff = null; ws.eachRow(r => r.eachCell(c => { if (!eff && c.value instanceof Date) eff = isoOf(new Date(c.value.getUTCFullYear(), c.value.getUTCMonth(), c.value.getUTCDate())) }));
+    const asg = [], unknown = new Map(); let found = 0;
+    rows.slice(0, 7).forEach((ri, wd) => {
+      [...cols.map(c => c.post.id), null].forEach((pid, ci) => {
+        parseCellText(cellText(ws.getRow(ri).getCell(2 + ci))).forEach((p, k) => {
+          found++; const s = matchStaff(p.name);
+          if (!s) unknown.set(p.name.toLowerCase(), p.name);
+          asg.push({ weekday: wd, post_id: pid, name: p.name, staff_id: s && s.id, timing_note: p.note, sort: k });
+        });
+      });
+    });
+    // a post column containing only "Day off" means its usual person is off that day
+    cols.forEach((c, ci) => {
+      const cnt = new Map();
+      asg.filter(a => a.post_id === c.post.id).forEach(a => cnt.set(a.name.toLowerCase(), [(cnt.get(a.name.toLowerCase()) || [0])[0] + 1, a]));
+      const top = [...cnt.values()].sort((x, y) => y[0] - x[0])[0];
+      rows.slice(0, 7).forEach((ri, wd) => {
+        if (top && /^\s*day\s*off\s*$/i.test(String(cellText(ws.getRow(ri).getCell(2 + ci))))) asg.push({ ...top[1], weekday: wd, post_id: null, timing_note: null, sort: 99 });
+      });
+    });
+    const headers = cols.map((c, ci) => { let h = ''; for (let r = rows[0] - 1; r >= Math.max(1, rows[0] - 3); r--) { const t = String(cellText(ws.getRow(r).getCell(2 + ci)) || '').trim(); if (t) { h = t; break } } return { post: c.post.name, sheet: h } });
+    return { asg, unknown: [...unknown.values()], eff, found, headers };
+  };
+  const html = `<div class="mh"><div><div class="eyebrow">Import from ${esc(file.name)}</div><h2>Import roster tab</h2></div><button class="btn ic" data-x>${ICON.x}</button></div>
+    <div class="form"><label class="fld"><span>Sheet</span><select id="imS">${sheets.map((ws, i) => `<option value="${i}">${esc(ws.name)}${ws.state === 'hidden' ? ' (hidden)' : ''}</option>`).join('')}</select></label>
+    <label class="fld"><span>Into department</span><select id="imD">${S.meta.departments.map(d => `<option value="${d.id}" ${d.id === S.deptId ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label></div>
+    <div id="imP" style="margin-top:12px"></div>
+    <div class="mf"><button class="btn" data-x>Cancel</button><button class="btn pri" data-ok>Import as draft</button></div>`;
+  let parsed = null;
+  const r = await modal(html, {
+    wide: true, onOpen: b => {
+      b.querySelectorAll('[data-x]').forEach(x => x.onclick = () => closeModal(null));
+      const sS = b.querySelector('#imS'), sD = b.querySelector('#imD');
+      sS.value = sheets.indexOf(guess(M.dept.get(sD.value)));
+      const prev = () => {
+        parsed = parse(sheets[+sS.value], sD.value);
+        const mism = parsed.headers.filter(h => h.sheet && !h.sheet.toLowerCase().replace(/\W/g, '').includes(h.post.toLowerCase().replace(/\W/g, '').slice(0, 5)));
+        b.querySelector('#imP').innerHTML = `<p class="sub">${parsed.found} names found · effective date in sheet: <b>${parsed.eff ? fmtDate(parsed.eff) : 'not found'}</b></p>
+          <table class="tb" style="margin-top:8px"><thead><tr><th>Column in sheet</th><th>→ Post</th></tr></thead><tbody>${parsed.headers.map(h => `<tr><td>${esc(h.sheet.replace(/\s+/g, ' ') || '—')}</td><td>${esc(h.post)}</td></tr>`).join('')}<tr><td><i>last column</i></td><td>Day off</td></tr></tbody></table>
+          ${mism.length ? `<div class="callout warn">Some column headers look different from the post names. Check the mapping above.</div>` : ''}
+          ${parsed.unknown.length ? `<div class="callout info"><b>${parsed.unknown.length} new name${parsed.unknown.length > 1 ? 's' : ''}</b> will be added as staff in this department: ${parsed.unknown.map(esc).join(', ')}</div>` : '<div class="callout info">All names match existing staff.</div>'}
+          ${S.versions.some(v => v.department_id === sD.value && v.status === 'draft') ? '<div class="callout warn">This department already has a draft. It will be <b>replaced</b> by the import.</div>' : ''}`;
+      };
+      sS.onchange = prev; sD.onchange = prev; prev();
+      b.querySelector('[data-ok]').onclick = () => closeModal({ deptId: sD.value });
+    }
+  });
+  if (!r || !parsed) return;
+  try {
+    const nameMap = new Map();
+    for (const n of parsed.unknown) {
+      const s = { id: uuid(), display_name: n.charAt(0).toUpperCase() + n.slice(1), duty_target: 6, active: true };
+      await API.upsert('roster_staff', s); await API.upsert('roster_staff_departments', { staff_id: s.id, department_id: r.deptId }, 'staff_id,department_id');
+      nameMap.set(n.toLowerCase(), s.id);
+    }
+    const asg = parsed.asg.map(a => ({ weekday: a.weekday, post_id: a.post_id, staff_id: a.staff_id || nameMap.get(a.name.toLowerCase()), timing_note: a.timing_note, sort: a.sort }));
+    for (const a of asg) if (!deptsOfStaff(a.staff_id).has(r.deptId) && !nameMap.has(a.staff_id)) { await API.upsert('roster_staff_departments', { staff_id: a.staff_id, department_id: r.deptId }, 'staff_id,department_id'); M.staffDepts.set(a.staff_id, new Set([...deptsOfStaff(a.staff_id), r.deptId])) }
+    const old = S.versions.find(v => v.department_id === r.deptId && v.status === 'draft');
+    if (old) await API.deleteVersion(old.id);
+    const v = await API.createDraft(r.deptId, parsed.eff || nextSaturday(todayIso()), `Imported from ${file.name}`);
+    await API.saveDraft(v.id, { assignments: asg, bench: [] });
+    S.meta = await API.meta(); index(); S.versions = await API.versions(); S.cache = {};
+    S.deptId = r.deptId; showTab('roster'); await selectVersion(v.id);
+    toast(`Imported ${asg.length} assignments as a draft. Check it, then publish.`);
+  } catch (e) { toast('Import failed: ' + errMsg(e), { err: true }) }
+}
+
+async function exportXlsx() {
+  const d = dept(), v = curVer(); if (!d || !v) return toast('Nothing to export');
+  try { await loadExcel() } catch (e) { return toast(errMsg(e), { err: true }) }
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet((d.name).slice(0, 28), { pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1, margins: { left: .3, right: .3, top: .3, bottom: .3, header: 0, footer: 0 } } });
+  const cols = columns(d.id), shifts = shiftsOf(d.id).filter(s => postsOf(s.id).length), N = cols.length + 2, bench = S.data.bench.length > 0, NC = N + (bench ? 1 : 0);
+  const thin = { style: 'thin', color: { argb: 'FF555555' } }, B = { top: thin, left: thin, bottom: thin, right: thin };
+  const fill = hex => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + String(hex || '#FFFFFF').replace('#', '').toUpperCase() } });
+  ws.columns = [{ width: 9 }, ...cols.map(() => ({ width: 17 })), { width: 18 }, ...(bench ? [{ width: 16 }] : [])];
+  const title = (r, text, size, bold = true) => { ws.mergeCells(r, 1, r, NC); const c = ws.getCell(r, 1); c.value = text; c.font = { size, bold }; c.alignment = { horizontal: 'center' } };
+  title(1, HOSPITAL.name, 16); title(2, HOSPITAL.address, 10, false); title(3, d.title || d.name, 13);
+  ws.getCell(4, NC).value = 'Effective from: ' + dmy(v.effective_from) + (v.status === 'draft' ? ' (DRAFT)' : ''); ws.getCell(4, NC).font = { bold: true }; ws.getCell(4, NC).alignment = { horizontal: 'right' };
+  const r1 = 5, r2 = 6, r3 = 7; let c = 2;
+  ws.mergeCells(r1, 1, r3, 1); ws.getCell(r1, 1).value = 'Day';
+  for (const s of shifts) { const n = postsOf(s.id).length; ws.mergeCells(r1, c, r1, c + n - 1); ws.getCell(r1, c).value = s.name; ws.mergeCells(r2, c, r2, c + n - 1); ws.getCell(r2, c).value = s.time_label || ''; postsOf(s.id).forEach((p, i) => { ws.getCell(r3, c + i).value = p.name; [r1, r2, r3].forEach(r => ws.getCell(r, c + i).fill = fill(s.color)) }); c += n }
+  ws.mergeCells(r1, N, r3, N); ws.getCell(r1, N).value = 'Day off';
+  if (bench) { ws.mergeCells(r1, NC, r3, NC); ws.getCell(r1, NC).value = 'Bench' }
+  const names = list => list.map(a => staffName(a.staff_id) + (a.timing_note ? ` (${a.timing_note})` : a.reason ? ` (${a.reason})` : '')).join('\n');
+  for (let wd = 0; wd < 7; wd++) {
+    const r = r3 + 1 + wd, row = ws.getRow(r); row.getCell(1).value = DAYS[wd]; row.getCell(1).font = { bold: true };
+    let lines = 1;
+    cols.forEach((col, i) => { const l = S.data.assignments.filter(a => a.weekday === wd && a.post_id === col.post.id).sort(by('sort')); row.getCell(2 + i).value = names(l); lines = Math.max(lines, l.length) });
+    const off = S.data.assignments.filter(a => a.weekday === wd && a.post_id == null).sort(by('sort')); row.getCell(N).value = names(off); lines = Math.max(lines, off.length);
+    if (bench) row.getCell(NC).value = names(S.data.bench.filter(b => b.weekday === wd));
+    row.height = Math.max(30, lines * 15 + 6);
+  }
+  for (let r = r1; r <= r3 + 7; r++) for (let k = 1; k <= NC; k++) { const cell = ws.getCell(r, k); cell.border = B; cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; if (r <= r3) cell.font = { bold: true, size: r === r1 ? 12 : 10 } }
+  const sig = S.meta.signatories.filter(s => s.department_id === d.id).sort(by('sort'));
+  if (sig.length) {
+    const sr = r3 + 11, w = Math.max(1, Math.floor(NC / sig.length));
+    sig.forEach((s, i) => { const c0 = 1 + i * w, c1 = i === sig.length - 1 ? NC : c0 + w - 1; ws.mergeCells(sr, c0, sr, c1); ws.mergeCells(sr + 1, c0, sr + 1, c1); const a = ws.getCell(sr, c0), b = ws.getCell(sr + 1, c0); a.value = s.name; a.font = { bold: true }; a.border = { top: thin }; b.value = s.designation || ''; b.font = { size: 9 }; [a, b].forEach(x => x.alignment = { horizontal: 'center', wrapText: true }) });
+    ws.getRow(sr + 1).height = 28;
+  }
+  // summary sheet
+  const sum = wb.addWorksheet('Summary');
+  sum.columns = [{ header: 'Name', width: 20 }, { header: 'Morning', width: 10 }, { header: 'Evening', width: 10 }, { header: 'Night', width: 10 }, { header: 'Other', width: 10 }, { header: 'Off', width: 8 }, { header: 'Bench', width: 8 }, { header: 'Duty', width: 8 }, { header: 'Target', width: 8 }, { header: 'Double', width: 8 }];
+  sum.getRow(1).font = { bold: true };
+  [...A.people.values()].map(p => ({ p, s: M.staff.get(p.id) })).filter(x => x.s).sort((a, b) => a.s.display_name.localeCompare(b.s.display_name))
+    .forEach(({ p, s }) => { const r = sum.addRow([s.display_name, p.M, p.E, p.N, p.O, p.off.size, p.bench.size, p.duties, p.target, p.double]); if (p.duties !== p.target) r.getCell(8).fill = fill('#FDE2E4'); if (!p.off.size && !p.bench.size) r.getCell(6).fill = fill('#FDE2E4'); if (p.double > 0) r.getCell(10).fill = fill('#DCFCE7') });
+  const buf = await wb.xlsx.writeBuffer();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = `Roster_${d.name.replace(/\W+/g, '_')}_${v.effective_from}${v.status === 'draft' ? '_DRAFT' : ''}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Excel file downloaded');
+}
+$('xlsBtn').onclick = exportXlsx;
+
+function printAs(cls) {
+  closePop();
+  document.body.classList.add(cls);
+  const prevFind = S.find; if (cls === 'p-roster' && S.find) { S.find = null; renderGrid() }
+  setTimeout(() => { window.print(); document.body.classList.remove(cls); if (prevFind) { S.find = prevFind; renderGrid() } }, 50);
+}
+$('printBtn').onclick = () => { if (!curVer()) return toast('Nothing to print'); printAs('p-roster') };
+
+/* ====================================================================== auth */
+function renderAuth() {
+  const box = $('authBox');
+  if (S.user && S.admin) box.innerHTML = `<span class="pill" title="${esc(S.user.email)}"><span class="dot"></span><span class="hide-m">Admin</span></span> <button class="btn sm" id="outBtn">Sign out</button>`;
+  else if (S.user) box.innerHTML = `<span class="pill" title="${esc(S.user.email)}">Not an admin</span> <button class="btn sm" id="outBtn">Sign out</button>`;
+  else box.innerHTML = `<button class="btn" id="inBtn"><svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="hide-m">Admin login</span></button>`;
+  const o = $('outBtn'); if (o) o.onclick = async () => { if (S.editing && S.dirty) await saveNow(); await API.signOut(); await authChanged() };
+  const i = $('inBtn'); if (i) i.onclick = login;
+  document.querySelectorAll('[data-admin]').forEach(el => el.hidden = !S.admin);
+  $('editBtn').hidden = !S.admin || S.editing;
+}
+async function login() {
+  const r = await modal(`<div class="mh"><div><div class="eyebrow">Roster admin</div><h2>Sign in to edit</h2></div><button class="btn ic" data-x>${ICON.x}</button></div>
+    <p class="sub" style="margin-bottom:12px">Only roster admins need to sign in. Everyone else can view the roster without logging in.</p>
+    <form id="lf" class="form" novalidate>
+      <label class="fld full"><span>Email</span><input type="email" name="email" autocomplete="username" autofocus required></label>
+      <label class="fld full"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
+      <div class="full er" id="lfEr" style="color:var(--err);font-size:12.5px;font-weight:600"></div>
+      <button class="btn pri full" type="submit" style="justify-content:center;padding:11px">Sign in</button>
+    </form>`, {
+    onOpen: b => {
+      b.querySelector('[data-x]').onclick = () => closeModal(null);
+      b.querySelector('#lf').onsubmit = async e => {
+        e.preventDefault(); const f = e.target, em = f.email.value.trim(), pw = f.password.value, er = b.querySelector('#lfEr');
+        if (!/^\S+@\S+\.\S+$/.test(em)) { er.textContent = 'Enter a valid email address'; return f.email.focus() }
+        if (!pw) { er.textContent = 'Enter your password'; return f.password.focus() }
+        const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Signing in…'; er.textContent = '';
+        try { await API.signIn(em, pw); closeModal(true) }
+        catch (x) { er.textContent = /invalid login/i.test(errMsg(x)) ? 'Wrong email or password' : errMsg(x); btn.disabled = false; btn.textContent = 'Sign in' }
+      };
+    }
+  });
+  if (r) await authChanged(true);
+}
+async function authChanged(fromLogin) {
+  S.user = await API.user();
+  try { S.admin = S.user ? !!(await API.isAdmin()) : false } catch (e) { S.admin = false }
+  if (fromLogin) toast(S.admin ? 'Signed in as admin' : 'This account is not a roster admin', { err: !S.admin });
+  S.versions = await API.versions();
+  renderAuth();
+  if (S.deptId) { const v = curVer(); if (!v || (v.status === 'draft' && !S.admin)) await selectDept(S.deptId); else await selectVersion(S.verId) }
+  if (S.tab === 'settings' && !S.admin) showTab('roster'); else showTab(S.tab);
+}
+
+/* ====================================================================== init */
+async function init() {
+  if (DEMO) {
+    $('demoBanner').hidden = false;
+    document.querySelectorAll('.topnav a[href="./"]').forEach(a => a.href = './');
+    await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'roster-demo.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s) });
+    API = demoApi(); window.API = API;
+  }
+  try {
+    S.meta = await API.meta(); index();
+    S.user = await API.user(); S.admin = S.user ? !!(await API.isAdmin()) : false;
+    S.versions = await API.versions();
+  } catch (e) {
+    const missing = /roster_|relation|schema cache|does not exist|404/i.test(errMsg(e));
+    $('gridScroll').innerHTML = `<div class="empty"><b>${missing ? 'The roster database is not set up yet.' : 'Could not load the roster.'}</b><br>${missing ? 'Run <code>supabase/roster_schema.sql</code> in the Supabase SQL editor, then reload.' : esc(errMsg(e)) + (navigator.onLine ? '' : ' — you are offline.')}<br><br><button class="btn" onclick="location.reload()">Reload</button></div>`;
+    return;
+  }
+  renderAuth();
+  const want = new URLSearchParams(location.search).get('dept');
+  const d = S.meta.departments.find(x => x.id === want) || S.meta.departments[0];
+  const t = location.hash.slice(1);
+  S.tab = ['summary', 'staff', 'settings'].includes(t) ? t : 'roster';
+  if (d) await selectDept(d.id); else { renderToolbar(); renderGrid() }
+  showTab(S.tab);
+  API.onAuth(() => authChanged());
+  // keep viewers up to date
+  setInterval(async () => {
+    if (S.editing || document.hidden || $('modal').classList.contains('s')) return;
+    try { const vs = await API.versions(); if (JSON.stringify(vs.map(v => v.id + v.published_at)) !== JSON.stringify(S.versions.map(v => v.id + v.published_at))) { S.versions = vs; S.cache = {}; const cur = curVer(); if (!cur) await selectDept(S.deptId); else { renderToolbar() } toast('Roster updated') } } catch (e) { }
+  }, 60000);
+}
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+window.startEdit = startEdit; window.setFind = setFind; window.saveNow = saveNow;
+init();
