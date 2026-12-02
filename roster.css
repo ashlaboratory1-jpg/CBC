@@ -33,7 +33,7 @@ h1{font-size:16px;font-weight:700;letter-spacing:-.2px}
 .demo-banner{background:#fef3c7;color:#92400e;text-align:center;font-size:12.5px;font-weight:600;padding:6px 12px}
 
 /* ---------- layout ---------- */
-.wrap{max-width:1840px;margin:0 auto;padding:18px 24px 40px}
+.wrap{max-width:1840px;margin:0 auto;padding:12px 24px 16px}
 .tabs{display:flex;gap:6px;margin-bottom:14px;overflow:auto;scrollbar-width:none}
 .tabs button{display:flex;align-items:center;gap:7px;padding:9px 16px;border-radius:11px;font-weight:700;font-size:13px;color:var(--m);border:1px solid transparent}
 .tabs button:hover{color:var(--gd)}
@@ -82,7 +82,7 @@ button.badge{cursor:pointer}
 .stage{display:flex;gap:12px;align-items:flex-start}
 .fitbox{flex:1;min-width:0;position:relative;overflow:hidden;border-radius:18px}
 .fitbox.scrolls{overflow:auto}
-.paper{transform-origin:0 0;background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 1px 2px #0000000a,0 18px 40px -24px #0f1f1a40;display:flex;flex-direction:column;overflow:hidden;transition:transform .18s ease}
+.paper{transform-origin:0 0;background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 1px 2px #0000000a,0 18px 40px -24px #0f1f1a40;display:flex;flex-direction:column;overflow:hidden}
 .paper .ph{padding:16px 22px 10px;border-bottom:1px solid #eef2f1;background:linear-gradient(#fcfdfd,#fff)}
 .paper .brand{display:flex;align-items:center;justify-content:center;gap:14px}
 .paper .brand img{height:40px;width:auto}
@@ -352,9 +352,9 @@ table.tb{border-collapse:collapse;width:100%;font-size:13px}
   .pg tbody th{font-size:10pt;font-weight:700;background:#fff}
   .pg tbody td{background:#fff}
   .pg tbody tr{height:19mm}.has-sig .pg tbody tr{height:15.5mm}
-  .pg .nm{display:inline-block;background:#e9e9ea;border-radius:1.4mm;padding:.25mm 1.4mm;margin:.35mm .45mm;font-size:9.2pt;line-height:1.12;max-width:calc(100% - 1.2mm);overflow-wrap:anywhere}
-  .pg .tn{display:block;font-size:7.6pt}
-  .cols-many .pg{font-size:8.6pt}.cols-many .pg .nm{font-size:8.6pt;padding:.2mm 1.1mm}.cols-many .pg .ppo{font-size:7.2pt}.cols-many .pg .psh,.cols-many .pg .pd,.cols-many .pg tbody th{font-size:9pt}
+  .pg .nm{display:block;margin:.5mm 0;font-size:10.8pt;font-weight:600;line-height:1.15;overflow-wrap:anywhere}
+  .pg .tn{display:block;font-size:8pt;font-weight:400}
+  .cols-many .pg{font-size:8.6pt}.cols-many .pg .nm{font-size:10pt}.cols-many .pg .ppo{font-size:7.2pt}.cols-many .pg .psh,.cols-many .pg .pd,.cols-many .pg tbody th{font-size:9pt}
   .ps-f{display:flex;justify-content:space-between;gap:4mm;margin-top:auto;padding-top:8mm}
   .ps-f div{flex:1;text-align:center;font-size:7.8pt;line-height:1.25}
   .ps-f b{display:block;font-size:8.8pt}
@@ -382,3 +382,33 @@ table.tb{border-collapse:collapse;width:100%;font-size:13px}
   .chip .av{width:18px;height:18px;font-size:8.5px}
   .chip small{font-size:9.5px}
 }
+
+/* ---------- tabs live in the app header (frees a row for the roster) ---------- */
+header.app .tabs{margin:0 0 0 4px;padding:4px;border-radius:12px;background:#f3f6f5;border:1px solid var(--line);gap:2px}
+header.app .tabs button{padding:7px 13px;border-radius:9px}
+header.app .tabs button.act{border-color:transparent;box-shadow:0 1px 3px #0f1f1a1a}
+.paper table.grid{min-width:0}
+
+/* ---------- find a person: search box + suggestions ---------- */
+.cmd .find{position:relative}
+.cmd .find input{width:260px;padding-right:34px}
+.find .kk,.sugg kbd{font:600 11px/1 ui-monospace,Consolas,monospace;color:#64748b;background:#fff;border:1px solid #dbe2df;border-bottom-width:2px;border-radius:5px;padding:2px 5px}
+.find .kk{position:absolute;right:9px;pointer-events:none}
+.find .fx{position:absolute;right:6px;width:24px;height:24px;border-radius:7px;display:grid;place-items:center;color:var(--m)}
+.find .fx:hover{background:#eef2f1;color:var(--t)}
+.find .fx svg,.find .fx svg{position:static;width:14px;height:14px}
+.sugg{position:absolute;top:calc(100% + 6px);left:0;width:340px;z-index:45;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 24px 50px -14px #0f1f1a4d;padding:6px;animation:fadein .14s ease;max-height:min(460px,70vh);overflow:auto}
+.fs-h{font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--m);padding:6px 8px 4px}
+.fs-it{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border-radius:10px;text-align:left}
+.fs-it .av{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:800;background:hsl(var(--h) 70% 92%);color:hsl(var(--h) 50% 30%);flex:none}
+.fs-it .fs-t{display:flex;flex-direction:column;min-width:0;flex:1}
+.fs-it b{font-size:13.5px;font-weight:650}
+.fs-it mark{background:#bbf7d0;color:inherit;border-radius:3px;padding:0 1px}
+.fs-it small{font-size:11.5px;color:var(--m);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fs-it small.on{color:var(--gd)}.fs-it small.off{color:#64748b}.fs-it small.bn{color:#9a3412}
+.fs-it .fs-f{font-size:11px;color:#94a3b8;white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis}
+.fs-it.kb{background:#f0fdf4}
+.fs-it.cur b::after{content:"  ✓";color:var(--g)}
+.fs-none{padding:14px 10px;color:var(--m);font-size:13px;text-align:center}
+.fs-foot{display:flex;gap:12px;padding:8px 8px 4px;margin-top:4px;border-top:1px solid #f0f3f2;font-size:11px;color:var(--m)}
+.fs-foot kbd{margin-right:3px}

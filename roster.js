@@ -387,13 +387,17 @@ function fitPaper() {
     const W = box.clientWidth, H = Math.max(420, innerHeight - box.getBoundingClientRect().top - 16);
     box.style.height = H + 'px';
     $('side').style.height = H + 'px';
-    let z = 1; p.style.width = W + 'px';
-    let h = p.offsetHeight;
-    for (let i = 0; i < 5 && h * z > H + 1; i++) { z = Math.max(.55, Math.min(1, H / h)); p.style.width = (W / z) + 'px'; h = p.offsetHeight }
-    while (h * z > H + 1 && z > .55) { z = Math.max(.55, z - .02); p.style.width = (W / z) + 'px'; h = p.offsetHeight }
+    // Largest scale (55%–145%) at which the sheet still fits: binary search on z, laying out at width W/z.
+    const zMax = Math.max(1, Math.min(1.45, W / 1250));
+    const fits = z => { p.style.width = (W / z) + 'px'; return p.offsetHeight * z <= H + 1 };
+    let lo = .55, hi = zMax, z;
+    if (fits(hi)) z = hi;
+    else { for (let i = 0; i < 9; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid } z = lo }
+    p.style.width = (W / z) + 'px';
+    const h = p.offsetHeight;
     const rows = [...p.querySelectorAll('.grid tbody tr')];
     if (h * z < H - 2 && rows.length) { const extra = (H / z - h) / rows.length; rows.forEach(tr => tr.style.height = (tr.offsetHeight + extra) + 'px') }
-    p.style.transform = z < 1 ? `scale(${z})` : '';
+    p.style.transform = Math.abs(z - 1) > .005 ? `scale(${z})` : '';
     box.classList.toggle('scrolls', h * z > H + 1);
     p.style.setProperty('--z', z);
   }, 0);
@@ -536,7 +540,6 @@ function renderToolbar() {
     ib.textContent = A.warnings ? `⚠ ${A.warnings} to check` : '✓ All good';
     ib.title = A.doubles ? `${A.doubles} people on double duty` : '';
   } else ib.hidden = true;
-  $('staffList').innerHTML = S.meta.staff.map(s => `<option value="${esc(s.display_name)}">`).join('');
   renderSaveState();
 }
 
@@ -575,7 +578,7 @@ function flashCell(k) {
 }
 
 function setFind(id) {
-  S.find = id || null; $('find').value = id ? staffName(id) : '';
+  S.find = id || null; $('find').value = id ? staffName(id) : ''; $('findClear').hidden = !id; $('findKbd').hidden = !!id;
   renderGrid(); renderPerson();
 }
 function renderPerson() {
@@ -594,12 +597,68 @@ function renderPerson() {
   el.innerHTML = `<div><div class="eyebrow">This week</div><h3>${esc(s.display_name)}</h3>${st}</div><div class="wk">${days}</div><button class="btn sm" onclick="setFind(null)">Clear</button>`;
   el.hidden = false;
 }
-$('find').addEventListener('input', e => {
-  const v = e.target.value.trim().toLowerCase();
-  if (!v) return setFind(null);
-  const s = S.meta.staff.find(x => x.display_name.toLowerCase() === v);
-  if (s) setFind(s.id);
+/* ---- Find a person: search box with instant, ranked suggestions ---- */
+const FIND = { items: [], kb: 0 };
+function matchScore(name, q) {
+  const n = name.toLowerCase();
+  if (n === q) return 1000;
+  if (n.startsWith(q)) return 800 - n.length;
+  const words = n.split(/[\s.\-]+/);
+  if (words.some(w => w.startsWith(q))) return 600 - n.length;
+  const i = n.indexOf(q); if (i >= 0) return 400 - i;
+  if (q.length >= 2 && words.map(w => w[0]).join('').startsWith(q)) return 300;   // initials, e.g. "th" → Tufazzal Hossain
+  let j = 0; for (const c of n) if (c === q[j]) j++;                              // letters in order, e.g. "hmd" → Hamidullah
+  return j === q.length ? 100 - n.length : 0;
+}
+function todayLine(id) {
+  const wd = todayWd(), mine = S.data.assignments.filter(a => a.weekday === wd && a.staff_id === id);
+  if (S.data.bench.some(b => b.weekday === wd && b.staff_id === id)) return { t: 'Benched today', c: 'bn' };
+  const duty = mine.filter(a => a.post_id).map(a => { const po = M.post.get(a.post_id), sh = po && M.shift.get(po.shift_id); return sh ? `${sh.name} · ${po.name}` : '' }).filter(Boolean);
+  if (duty.length) return { t: 'Today: ' + duty.join(', '), c: 'on' };
+  if (mine.length) return { t: 'Day off today', c: 'off' };
+  const ds = [...deptsOfStaff(id)].map(x => M.dept.get(x)?.name).filter(Boolean).join(', ');
+  return { t: ds || 'Not on this roster', c: '' };
+}
+function hiName(name, q) {
+  if (!q) return esc(name);
+  const i = name.toLowerCase().indexOf(q);
+  return i < 0 ? esc(name) : esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + q.length)) + '</mark>' + esc(name.slice(i + q.length));
+}
+function renderFind() {
+  const inp = $('find'), box = $('findList'), q = inp.value.trim().toLowerCase();
+  $('findClear').hidden = !inp.value; $('findKbd').hidden = !!inp.value || document.activeElement === inp;
+  if (!S.meta || document.activeElement !== inp) { box.hidden = true; inp.setAttribute('aria-expanded', 'false'); return }
+  const mine = new Set(deptStaff(S.deptId).map(s => s.id));
+  const onRoster = new Set(S.data.assignments.map(a => a.staff_id));
+  let list = S.meta.staff.filter(s => s.active || onRoster.has(s.id)).map(s => {
+    let sc = q ? matchScore(s.display_name, q) || (s.full_name ? matchScore(s.full_name, q) * .8 : 0) || (s.emp_id && s.emp_id.toLowerCase().includes(q) ? 250 : 0) : 1;
+    if (sc && (mine.has(s.id) || onRoster.has(s.id))) sc += q ? 50 : 10;
+    return { s, sc };
+  }).filter(x => x.sc > 0);
+  list.sort((a, b) => b.sc - a.sc || a.s.display_name.localeCompare(b.s.display_name));
+  FIND.items = list.slice(0, 8).map(x => x.s); FIND.kb = Math.min(FIND.kb, Math.max(0, FIND.items.length - 1));
+  box.innerHTML = (q ? '' : '<div class="fs-h">People on this roster</div>') + (FIND.items.length ? FIND.items.map((s, i) => {
+    const tl = todayLine(s.id);
+    return `<button class="fs-it ${i === FIND.kb ? 'kb' : ''} ${s.id === S.find ? 'cur' : ''}" role="option" data-s="${s.id}" aria-selected="${i === FIND.kb}">${avatar(s.id, s.display_name)}
+      <span class="fs-t"><b>${hiName(s.display_name, q)}</b><small class="${tl.c}">${esc(tl.t)}</small></span>${s.full_name && s.full_name !== s.display_name ? `<span class="fs-f">${esc(s.full_name)}</span>` : ''}</button>`;
+  }).join('') : `<div class="fs-none">No one matches “${esc(inp.value.trim())}”</div>`)
+    + `<div class="fs-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> show week</span><span><kbd>Esc</kbd> close</span></div>`;
+  box.hidden = false; inp.setAttribute('aria-expanded', 'true');
+}
+function pickFind(id) { $('find').blur(); setFind(id); renderFind() }
+$('find').addEventListener('input', () => { FIND.kb = 0; if (!$('find').value.trim() && S.find) setFind(null); renderFind() });
+$('find').addEventListener('focus', () => { $('find').select(); renderFind() });
+$('find').addEventListener('blur', () => setTimeout(renderFind, 120));
+$('find').addEventListener('keydown', e => {
+  const n = FIND.items.length;
+  if (e.key === 'ArrowDown' && n) { e.preventDefault(); FIND.kb = (FIND.kb + 1) % n; renderFind() }
+  else if (e.key === 'ArrowUp' && n) { e.preventDefault(); FIND.kb = (FIND.kb - 1 + n) % n; renderFind() }
+  else if (e.key === 'Enter') { e.preventDefault(); if (n) pickFind(FIND.items[FIND.kb].id) }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if ($('find').value) { $('find').value = ''; if (S.find) setFind(null); renderFind() } else $('find').blur() }
 });
+$('findList').addEventListener('mousedown', e => { e.preventDefault(); const b = e.target.closest('.fs-it'); if (b) pickFind(b.dataset.s) });
+$('findList').addEventListener('mousemove', e => { const b = e.target.closest('.fs-it'); if (!b) return; const i = FIND.items.findIndex(s => s.id === b.dataset.s); if (i !== FIND.kb) { FIND.kb = i; $('findList').querySelectorAll('.fs-it').forEach((x, k) => x.classList.toggle('kb', k === i)) } });
+$('findClear').onclick = () => { $('find').value = ''; setFind(null); $('find').focus() };
 
 /* ====================================================================== editing */
 function snapshot() { S.undo.push(JSON.stringify(S.data)); if (S.undo.length > 100) S.undo.shift(); S.redo = [] }
