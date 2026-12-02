@@ -328,6 +328,26 @@ function renderPaperFoot() {
   $('paperFoot').hidden = !sig.length && !canEdit();
 }
 
+const ZOOM_IN = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></svg>';
+const ZOOM_OUT = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/></svg>';
+const zoomBtn = s => `<button class="zoom" data-focus="${S.focus ? '' : s.id}" title="${S.focus ? 'Back to the whole week (Esc)' : 'Zoom into ' + esc(s.name)}" tabindex="-1">${S.focus ? ZOOM_OUT : ZOOM_IN}</button>`;
+
+/* Shift focus: show one shift (plus Day off) large, with an animated transition. */
+function setFocus(id) {
+  id = id || null; if (id === S.focus) return;
+  closePop();
+  const go = () => { S.focus = id; renderGrid(); renderFocusBar(); fitNow() };
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(go); else go();
+}
+function renderFocusBar() {
+  const d = dept(), el = $('focusSeg'); if (!el) return;
+  const sh = d && curVer() ? shiftsOf(d.id).filter(s => postsOf(s.id).length) : [];
+  el.hidden = sh.length < 2;
+  el.innerHTML = `<span class="fl">View</span><button data-focus="" class="${S.focus ? '' : 'act'}" title="Whole week (0)"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 10v11M15 10v11"/></svg>Whole week</button>`
+    + sh.map((s, i) => `<button data-focus="${s.id}" class="${S.focus === s.id ? 'act' : ''}" style="--c:${esc(s.color || '#F1F5F9')}" title="Zoom into ${esc(s.name)} (${i + 1})"><i class="dot"></i>${esc(s.name)}${s.time_label ? `<small>${esc(s.time_label)}</small>` : ''}</button>`).join('');
+}
+$('focusSeg').addEventListener('click', e => { const b = e.target.closest('[data-focus]'); if (b) setFocus(b.dataset.focus) });
+
 function renderGrid() {
   const d = dept(), wrap = $('gridScroll');
   renderPaperHead(); renderPaperFoot();
@@ -335,10 +355,13 @@ function renderGrid() {
   const v = curVer();
   if (!v) { wrap.innerHTML = `<div class="empty">No roster published for ${esc(d.name)} yet.${S.admin ? '<br><br><button class="btn pri" onclick="startEdit()">Create the first roster</button>' : ''}</div>`; renderPrintSheet(); return fitPaper() }
   const E = canEdit();
-  const shifts = shiftsOf(d.id).filter(s => postsOf(s.id).length), cols = columns(d.id), showBench = S.editing || S.data.bench.length > 0, tw = todayWd();
+  const allShifts = shiftsOf(d.id).filter(s => postsOf(s.id).length);
+  if (S.focus && !allShifts.some(s => s.id === S.focus)) S.focus = null;
+  const shifts = S.focus ? allShifts.filter(s => s.id === S.focus) : allShifts;
+  const cols = shifts.flatMap(s => postsOf(s.id).map(p => ({ post: p, shift: s }))), showBench = S.editing || S.data.bench.length > 0, tw = todayWd();
   const cv = s => `style="--c:${esc(s.color || '#F1F5F9')}"`;
   let h = '<table class="grid" id="grid"><thead><tr class="r1"><th class="day" rowspan="3"><span>Day</span></th>';
-  shifts.forEach(s => h += `<th class="sh sg" colspan="${postsOf(s.id).length}" ${cv(s)}><div class="shd">${ed(`s|${s.id}|name`, s.name, 'Shift', 'shn')}${E ? `<span class="tools">
+  shifts.forEach(s => h += `<th class="sh sg${E ? '' : ' zoomable'}" colspan="${postsOf(s.id).length}" ${cv(s)}${E ? '' : ` data-focus="${S.focus ? '' : s.id}"`}><div class="shd">${zoomBtn(s)}${ed(`s|${s.id}|name`, s.name, 'Shift', 'shn')}${E ? `<span class="tools">
       <label class="op sw" title="Shift colour"><input type="color" data-color="${s.id}" value="${esc(s.color || '#F1F5F9')}" tabindex="-1"></label>
       ${opBtn(`add|p|${s.id}`, ICON.plus + 'Post', 'Add a post (column) to this shift')}${opBtn(`del|s|${s.id}`, ICON.trash, 'Delete this shift', 'dan')}</span>` : ''}</div></th>`);
   h += '<th class="offh sg" rowspan="3"><span>Day off</span>' + (E ? `<div class="addshift">${opBtn(`add|s|${d.id}`, ICON.plus + 'Shift', 'Add a shift')}</div>` : '') + '</th>'
@@ -378,17 +401,20 @@ function renderGrid() {
 /* Scale the sheet so the whole week fits the window (desktop): widen + scale down when tall,
    stretch rows when there is spare room. Below 55% it scrolls instead. */
 let fitRaf = 0;
-function fitPaper() {
+function fitPaper() { clearTimeout(fitRaf); fitRaf = setTimeout(fitNow, 0) }
+function fitNow() {
   clearTimeout(fitRaf);
-  fitRaf = setTimeout(() => {
+  {
     const box = $('fitbox'), p = $('paper');
     if (!box || $('tab-roster').hidden) return;
     p.querySelectorAll('.grid tbody tr').forEach(tr => tr.style.height = '');
     const W = box.clientWidth, H = Math.max(420, innerHeight - box.getBoundingClientRect().top - 16);
     box.style.height = H + 'px';
     $('side').style.height = H + 'px';
-    // Largest scale (55%–145%) at which the sheet still fits: binary search on z, laying out at width W/z.
-    const zMax = Math.max(1, Math.min(1.45, W / 1250));
+    // Largest scale at which the sheet still fits: binary search on z, laying out at width W/z.
+    // The cap grows as columns shrink, so a focused shift can zoom up to 2x.
+    const nCols = p.querySelectorAll('.grid thead tr.r3 th').length + 1;
+    const zMax = Math.max(1, Math.min(2, W / (220 + nCols * 118)));
     const fits = z => { p.style.width = (W / z) + 'px'; return p.offsetHeight * z <= H + 1 };
     let lo = .55, hi = zMax, z;
     if (fits(hi)) z = hi;
@@ -400,7 +426,7 @@ function fitPaper() {
     p.style.transform = Math.abs(z - 1) > .005 ? `scale(${z})` : '';
     box.classList.toggle('scrolls', h * z > H + 1);
     p.style.setProperty('--z', z);
-  }, 0);
+  }
 }
 addEventListener('resize', fitPaper);
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitPaper);
@@ -440,7 +466,8 @@ async function saveMeta(t, id, patch) {
   }
 }
 paperEl.addEventListener('click', async e => {
-  if (e.target.closest('[data-ed]')) return;
+  if (e.target.closest('[data-ed]') && canEdit()) return;
+  const zf = e.target.closest('[data-focus]'); if (zf) return setFocus(zf.dataset.focus);
   const eb = e.target.closest('#effBtn');
   if (eb) { const i = $('effIn'); try { i.showPicker() } catch (x) { i.focus(); i.click() } return }
   const b = e.target.closest('[data-op]'); if (!b) return;
@@ -507,7 +534,7 @@ function renderPrintSheet() {
 }
 
 /* ====================================================================== command bar / side panel */
-const HINT = 'Click a cell to add people · drag names to move them · click a name for timing, day off or swap · click any heading, title, date or signatory to edit it · everything saves automatically';
+const HINT = 'Click a cell to add · drag names to move · click a name for options · click any text to edit · saves automatically';
 function renderToolbar() {
   $('depts').innerHTML = S.meta.departments.map(d => `<button data-d="${d.id}" class="${d.id === S.deptId ? 'act' : ''}">${esc(d.name)}</button>`).join('');
   const vs = deptVersions(S.deptId);
@@ -540,6 +567,7 @@ function renderToolbar() {
     ib.textContent = A.warnings ? `⚠ ${A.warnings} to check` : '✓ All good';
     ib.title = A.doubles ? `${A.doubles} people on double duty` : '';
   } else ib.hidden = true;
+  renderFocusBar();
   renderSaveState();
 }
 
@@ -726,15 +754,26 @@ function onDrop(ev) {
 }
 
 /* ---- popovers ---- */
+/* Popover: filled first, then placed on the side of the anchor with more room, height capped to that room.
+   Above the anchor it is pinned by its bottom edge, so a shrinking list (search) stays attached. */
 function openPop(anchor, html, onBind) {
   const p = $('pop'); p.innerHTML = html; p.hidden = false;
-  const r = anchor.getBoundingClientRect(), w = 300;
-  let left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
-  let top = r.bottom + 6; const h = Math.min(p.offsetHeight, innerHeight * .7);
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 6);
-  p.style.left = left + 'px'; p.style.top = top + 'px';
+  p.style.top = p.style.bottom = 'auto'; p.style.maxHeight = 'none'; p.style.left = '-9999px';
   onBind && onBind(p);
+  placePop(anchor);
+  p._anchor = anchor;
 }
+function placePop(anchor) {
+  const p = $('pop'); if (p.hidden || !anchor || !anchor.isConnected) return;
+  const r = anchor.getBoundingClientRect(), w = p.offsetWidth || 300, gap = 8, M = 12;
+  p.style.maxHeight = 'none';
+  const natural = Math.min(p.scrollHeight, 560);
+  const below = innerHeight - r.bottom - gap - M, above = r.top - gap - M;
+  p.style.left = Math.min(Math.max(M, r.left + r.width / 2 - w / 2), innerWidth - w - M) + 'px';
+  if (below >= natural || below >= above) { p.style.top = (r.bottom + gap) + 'px'; p.style.bottom = 'auto'; p.style.maxHeight = Math.max(160, below) + 'px'; p.dataset.side = 'below' }
+  else { p.style.top = 'auto'; p.style.bottom = (innerHeight - r.top + gap) + 'px'; p.style.maxHeight = Math.max(160, above) + 'px'; p.dataset.side = 'above' }
+}
+addEventListener('resize', () => placePop($('pop')._anchor));
 function closePop() { $('pop').hidden = true; $('pop').innerHTML = '' }
 document.addEventListener('mousedown', e => { if (!$('pop').hidden && !e.target.closest('#pop') && !e.target.closest('td.cell')) closePop() });
 
@@ -955,7 +994,7 @@ async function selectVersion(id) {
 }
 async function selectDept(id) {
   if (S.editing && S.dirty) await saveNow();
-  S.deptId = id; S.editing = false;
+  S.deptId = id; S.editing = false; S.focus = null;
   const v = inForce(id) || deptVersions(id)[0];
   await selectVersion(v ? v.id : null);
 }
@@ -993,12 +1032,13 @@ $('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab
 
 addEventListener('keydown', e => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable;
-  if (e.key === 'Escape') { if ($('modal').classList.contains('s')) closeModal(null); else if (!$('pop').hidden) closePop(); else if (S.swapMode) { S.swapMode = false; S.swapSel = null; renderToolbar(); renderGrid() } else if (S.find) setFind(null) }
+  if (e.key === 'Escape') { if ($('modal').classList.contains('s')) closeModal(null); else if (!$('pop').hidden) closePop(); else if (S.swapMode) { S.swapMode = false; S.swapSel = null; renderToolbar(); renderGrid() } else if (S.find) setFind(null); else if (S.focus && !typing) setFocus(null) }
   if (typing || $('modal').classList.contains('s')) return;
   if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo() }
   if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
   if (S.editing && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) $('swapBtn').click();
   if (e.key === '/' && S.tab === 'roster') { e.preventDefault(); $('find').focus() }
+  if (S.tab === 'roster' && /^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { const sh = shiftsOf(S.deptId).filter(x => postsOf(x.id).length), n = +e.key; if (n === 0) setFocus(null); else if (sh[n - 1]) setFocus(sh[n - 1].id) }
 });
 
 /* ====================================================================== summary */
