@@ -473,3 +473,25 @@ header.app .tabs button.act{border-color:transparent;box-shadow:0 1px 3px #0f1f1
 .pop.side::before{content:"";position:absolute;top:calc(var(--ay) - 9px);width:18px;height:18px;background:#fff;border:1px solid var(--line);transform:rotate(45deg);z-index:0}
 .pop.side[data-side="right"]::before{left:-9px;border-right:0;border-top:0}
 .pop.side[data-side="left"]::before{right:-9px;border-left:0;border-bottom:0}
+
+/* ---------- collapsible hospital header + signatures ---------- */
+.paper .ph.collapsed{padding:7px 14px}
+.paper .ph.collapsed .trow{margin-top:0}
+.paper .tl{display:flex;align-items:center;gap:8px;min-width:0}
+.ptog{display:inline-flex;align-items:center;gap:5px;padding:4px 10px 4px 7px;border-radius:99px;border:1px solid var(--line);background:#fff;font-size:11.5px;font-weight:700;color:#475569;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis;transition:background .12s,color .12s,border-color .12s}
+.ptog:hover{background:#f0fdf4;color:var(--gd);border-color:#a7f3d0}
+.ptog svg{width:13px;height:13px;stroke-width:2.6;flex:none}
+.pf-sig{position:relative}
+.pf-sig.collapsed{padding:5px 14px;justify-content:center;border-top:1px solid #eef2f1}
+.pf-sig.collapsed .ptog{border-color:transparent;color:var(--m);font-weight:600;background:transparent}
+.pf-sig.collapsed .ptog:hover{background:#f6faf8;color:var(--gd)}
+.pf-sig .ptog.corner{position:absolute;right:10px;top:6px;z-index:2}
+
+/* effective date: always visible, clearly clickable */
+.paper .ef{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.paper .efl{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--m)}
+.effb{gap:7px;padding:5px 6px 5px 10px;border:1.5px solid #a7f3d0;background:#f0fdf4;color:var(--t);font-size:13px;border-radius:10px;box-shadow:0 1px 2px #05966914}
+.effb svg{color:var(--gd);width:15px;height:15px}
+.effb .efc{font-style:normal;font-size:10.5px;font-weight:800;color:#fff;background:var(--g);padding:2px 7px;border-radius:6px;margin-left:2px}
+.effb:hover{background:#dcfce7;border-color:var(--g2)}
+.effv{font-size:13px}

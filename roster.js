@@ -303,29 +303,44 @@ function benchChipHtml(b, i) {
 }
 
 /* ---- the sheet: header (hospital, title, effective date) + grid + signatories ---- */
+/* Hospital header and signatures collapse to free space (remembered per browser); the title row with the
+   effective date always stays visible. Print always shows everything. */
+const PREF = (k, d) => { try { const v = localStorage.getItem('roster_' + k); return v == null ? d : v === '1' } catch (e) { return d } };
+const setPref = (k, v) => { try { localStorage.setItem('roster_' + k, v ? '1' : '0') } catch (e) { } };
+S.headOpen = PREF('head_open', false); S.footOpen = PREF('foot_open', false);
+const CHEV = up => `<svg viewBox="0 0 24 24"><path d="${up ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6'}"/></svg>`;
+
 function renderPaperHead() {
   const d = dept(), v = curVer(), o = ORG();
   const s = verStatus(v);
-  const effEditable = S.admin && v && (S.editing || v.status === 'published');
+  const effEditable = S.admin && v;
+  const tog = `<button class="ptog" data-tog="head" title="${S.headOpen ? 'Hide' : 'Show'} the hospital header">${S.headOpen ? CHEV(true) + 'Hide header' : CHEV(false) + esc(o.name)}</button>`;
+  $('paperHead').classList.toggle('collapsed', !S.headOpen);
   $('paperHead').innerHTML = `
-    <div class="brand"><img src="assets/aurora-logo.png" alt="" onerror="this.remove()">
+    ${S.headOpen ? `<div class="brand"><img src="assets/aurora-logo.png" alt="" onerror="this.remove()">
       <div><div class="hn">${ed('org|1|hospital_name', o.name, 'Hospital name')}</div><div class="ha">${ed('org|1|address', o.address, 'Address')}</div></div>
-      <img src="assets/iso-badge.png" alt="" onerror="this.remove()"></div>
+      <img src="assets/iso-badge.png" alt="" onerror="this.remove()"></div>` : ''}
     <div class="trow">
-      <div class="tl">${s ? `<span class="badge ${s.c}">${s.t}</span>` : ''}</div>
+      <div class="tl">${s ? `<span class="badge ${s.c}">${s.t}</span>` : ''}${tog}</div>
       <div class="ht">${d ? ed(`d|${d.id}|title`, d.title || d.name, 'Roster title') : ''}</div>
-      <div class="ef">${v ? `Effective from: ${effEditable
-        ? `<button class="effb" id="effBtn" title="Change the effective date">${dmy(v.effective_from)}<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg></button><input type="date" id="effIn" class="effin" value="${v.effective_from}" tabindex="-1" aria-label="Effective date">`
-        : `<b>${dmy(v.effective_from)}</b>`}` : ''}</div>
+      <div class="ef">${v ? `<span class="efl">Effective from</span>${effEditable
+        ? `<button class="effb" id="effBtn" title="Change the effective date"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>${fmtDate(v.effective_from)}<i class="efc">Change</i></button><input type="date" id="effIn" class="effin" value="${v.effective_from}" tabindex="-1" aria-label="Effective date">`
+        : `<b class="effv">${fmtDate(v.effective_from)}</b>`}` : ''}</div>
     </div>`;
 }
 function renderPaperFoot() {
   const d = dept();
   const sig = d ? S.meta.signatories.filter(g => g.department_id === d.id).sort(by('sort')) : [];
-  $('paperFoot').innerHTML = sig.map(g => `<div class="sg1">${canEdit() ? opBtn(`del|g|${g.id}`, ICON.x, 'Remove signatory', 'x') : ''}
+  const el = $('paperFoot');
+  el.hidden = !sig.length && !canEdit();
+  el.classList.toggle('collapsed', !S.footOpen);
+  if (!S.footOpen) {
+    el.innerHTML = `<button class="ptog wide" data-tog="foot" title="Show the signatories">${CHEV(true)}Signatories · ${sig.length ? esc(sig.map(g => g.name).join(' · ')) : 'none yet'}</button>`;
+    return;
+  }
+  el.innerHTML = `<button class="ptog corner" data-tog="foot" title="Hide the signatories">${CHEV(false)}Hide</button>` + sig.map(g => `<div class="sg1">${canEdit() ? opBtn(`del|g|${g.id}`, ICON.x, 'Remove signatory', 'x') : ''}
       <b>${ed(`g|${g.id}|name`, g.name, 'Name')}</b>${ed(`g|${g.id}|designation`, g.designation, 'Designation', 'sd')}</div>`).join('')
     + (canEdit() && d ? `<button class="addsig" data-op="add|g|${d.id}">${ICON.plus}Signatory</button>` : '');
-  $('paperFoot').hidden = !sig.length && !canEdit();
 }
 
 const ZOOM_IN = '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M11 8v6M8 11h6"/></svg>';
@@ -477,6 +492,8 @@ async function saveMeta(t, id, patch) {
 paperEl.addEventListener('click', async e => {
   if (e.target.closest('[data-ed]') && canEdit()) return;
   const zf = e.target.closest('[data-focus]'); if (zf && !e.target.closest('[data-op],label,input,.op')) return setFocus(zf.dataset.focus);
+  const tg = e.target.closest('[data-tog]');
+  if (tg) { const k = tg.dataset.tog; if (k === 'head') setPref('head_open', S.headOpen = !S.headOpen); else setPref('foot_open', S.footOpen = !S.footOpen); renderPaperHead(); renderPaperFoot(); fitNow(); if (k === 'foot' && S.footOpen && canEdit()) { const n = document.querySelector('#paperFoot [data-ed]'); n && n.scrollIntoView({ block: 'nearest' }) } return }
   const eb = e.target.closest('#effBtn');
   if (eb) { const i = $('effIn'); try { i.showPicker() } catch (x) { i.focus(); i.click() } return }
   const b = e.target.closest('[data-op]'); if (!b) return;
