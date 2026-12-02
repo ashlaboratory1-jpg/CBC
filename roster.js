@@ -336,7 +336,7 @@ const zoomBtn = s => `<button class="zoom" data-focus="${S.focus ? '' : s.id}" t
 function setFocus(id) {
   id = id || null; if (id === S.focus) return;
   closePop();
-  const go = () => { S.focus = id; renderGrid(); renderFocusBar(); fitNow() };
+  const go = () => { S.focus = id; S.zoom = 1; renderGrid(); renderFocusBar(); fitNow() };
   if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(go); else go();
 }
 function renderFocusBar() {
@@ -361,7 +361,7 @@ function renderGrid() {
   const cols = shifts.flatMap(s => postsOf(s.id).map(p => ({ post: p, shift: s }))), showBench = S.editing || S.data.bench.length > 0, tw = todayWd();
   const cv = s => `style="--c:${esc(s.color || '#F1F5F9')}"`;
   let h = '<table class="grid" id="grid"><thead><tr class="r1"><th class="day" rowspan="3"><span>Day</span></th>';
-  shifts.forEach(s => h += `<th class="sh sg${E ? '' : ' zoomable'}" colspan="${postsOf(s.id).length}" ${cv(s)}${E ? '' : ` data-focus="${S.focus ? '' : s.id}"`}><div class="shd">${zoomBtn(s)}${ed(`s|${s.id}|name`, s.name, 'Shift', 'shn')}${E ? `<span class="tools">
+  shifts.forEach(s => h += `<th class="sh sg zoomable" colspan="${postsOf(s.id).length}" ${cv(s)} data-focus="${S.focus ? '' : s.id}" title="${S.focus ? 'Click to see the whole week' : 'Click to zoom into ' + esc(s.name)}"><div class="shd">${zoomBtn(s)}${ed(`s|${s.id}|name`, s.name, 'Shift', 'shn')}${E ? `<span class="tools">
       <label class="op sw" title="Shift colour"><input type="color" data-color="${s.id}" value="${esc(s.color || '#F1F5F9')}" tabindex="-1"></label>
       ${opBtn(`add|p|${s.id}`, ICON.plus + 'Post', 'Add a post (column) to this shift')}${opBtn(`del|s|${s.id}`, ICON.trash, 'Delete this shift', 'dan')}</span>` : ''}</div></th>`);
   h += '<th class="offh sg" rowspan="3"><span>Day off</span>' + (E ? `<div class="addshift">${opBtn(`add|s|${d.id}`, ICON.plus + 'Shift', 'Add a shift')}</div>` : '') + '</th>'
@@ -382,13 +382,13 @@ function renderGrid() {
       }).join('');
       const need = c && c.state === 'under' && S.editing ? `<span class="need" title="Minimum ${c.min}">${c.n}/${c.min}</span>` : '';
       const sg = j === 0 || cols[j - 1].shift.id !== shift.id ? ' sg' : '';
-      h += `<td class="cell${sg} ${c ? c.state : ''}" ${cv(shift)} data-k="${k}" title="${esc(post.name)} · ${DAYS_LONG[wd]}${c && c.state ? ` — ${c.n} staff (min ${c.min}, max ${c.max})` : ''}">${need}<div class="lst" data-k="${k}">${chips || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
+      h += `<td class="cell${sg} ${c ? c.state : ''}${S.sel === k ? ' csel' : ''}" ${cv(shift)} data-k="${k}" title="${esc(post.name)} · ${DAYS_LONG[wd]}${c && c.state ? ` — ${c.n} staff (min ${c.min}, max ${c.max})` : ''}">${need}<div class="lst" data-k="${k}">${chips || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
     });
     const off = dayA.filter(([a]) => a.post_id == null).sort((x, y) => x[0].sort - y[0].sort).map(([a, i]) => chipHtml(a, i)).join('');
-    h += `<td class="cell offc sg" data-k="${wd}|off"><div class="lst" data-k="${wd}|off">${off || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
+    h += `<td class="cell offc sg${S.sel === wd + '|off' ? ' csel' : ''}" data-k="${wd}|off"><div class="lst" data-k="${wd}|off">${off || (S.editing ? '<span class="ph">+</span>' : '')}</div></td>`;
     if (showBench) {
       const bn = S.data.bench.map((b, i) => [b, i]).filter(([b]) => b.weekday === wd).map(([b, i]) => benchChipHtml(b, i)).join('');
-      h += `<td class="cell benchc" data-k="${wd}|bench"><div class="lst" data-k="${wd}|bench">${bn}</div></td>`;
+      h += `<td class="cell benchc${S.sel === wd + '|bench' ? ' csel' : ''}" data-k="${wd}|bench"><div class="lst" data-k="${wd}|bench">${bn}</div></td>`;
     }
     h += '</tr>';
   }
@@ -423,12 +423,21 @@ function fitNow() {
     const h = p.offsetHeight;
     const rows = [...p.querySelectorAll('.grid tbody tr')];
     if (h * z < H - 2 && rows.length) { const extra = (H / z - h) / rows.length; rows.forEach(tr => tr.style.height = (tr.offsetHeight + extra) + 'px') }
-    p.style.transform = Math.abs(z - 1) > .005 ? `scale(${z})` : '';
-    box.classList.toggle('scrolls', h * z > H + 1);
-    p.style.setProperty('--z', z);
+    const zf = Math.max(.4, Math.min(2.6, z * (S.zoom || 1)));
+    if ((S.zoom || 1) !== 1) rows.forEach(tr => tr.style.height = '');
+    const hh = p.offsetHeight;
+    p.style.transform = Math.abs(zf - 1) > .005 ? `scale(${zf})` : '';
+    const sz = $('fitsize'); sz.style.width = (W / z * zf) + 'px'; sz.style.height = (hh * zf) + 'px';
+    box.classList.toggle('scrolls', hh * zf > H + 1 || W / z * zf > W + 1);
+    p.style.setProperty('--z', zf);
+    const pct = $('zPct'); if (pct) { pct.textContent = Math.round(zf * 100) + '%'; pct.classList.toggle('adj', (S.zoom || 1) !== 1) }
   }
 }
 addEventListener('resize', fitPaper);
+(() => { const p = $('paper'), sz = document.createElement('div'); sz.className = 'fitsize'; sz.id = 'fitsize'; p.parentNode.insertBefore(sz, p); sz.appendChild(p) })();
+function setZoom(v) { S.zoom = Math.max(.5, Math.min(2.5, Math.round(v * 100) / 100)); fitNow() }
+$('zoomCtl').addEventListener('click', e => { const b = e.target.closest('[data-z]'); if (!b) return; const z = S.zoom || 1; setZoom(b.dataset.z === '+' ? z * 1.15 : b.dataset.z === '-' ? z / 1.15 : 1) });
+$('fitbox').addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); setZoom((S.zoom || 1) * (e.deltaY < 0 ? 1.08 : 1 / 1.08)) }, { passive: false });
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitPaper);
 
 /* ---- inline editing of sheet texts (hospital, title, shifts, posts, signatories) ---- */
@@ -467,7 +476,7 @@ async function saveMeta(t, id, patch) {
 }
 paperEl.addEventListener('click', async e => {
   if (e.target.closest('[data-ed]') && canEdit()) return;
-  const zf = e.target.closest('[data-focus]'); if (zf) return setFocus(zf.dataset.focus);
+  const zf = e.target.closest('[data-focus]'); if (zf && !e.target.closest('[data-op],label,input,.op')) return setFocus(zf.dataset.focus);
   const eb = e.target.closest('#effBtn');
   if (eb) { const i = $('effIn'); try { i.showPicker() } catch (x) { i.focus(); i.click() } return }
   const b = e.target.closest('[data-op]'); if (!b) return;
@@ -534,7 +543,7 @@ function renderPrintSheet() {
 }
 
 /* ====================================================================== command bar / side panel */
-const HINT = 'Click a cell to add · drag names to move · click a name for options · click any text to edit · saves automatically';
+const HINT = 'Double-click a cell to add · arrows + Enter, or type a name · drag to move · click a name for options · click any text to edit';
 function renderToolbar() {
   $('depts').innerHTML = S.meta.departments.map(d => `<button data-d="${d.id}" class="${d.id === S.deptId ? 'act' : ''}">${esc(d.name)}</button>`).join('');
   const vs = deptVersions(S.deptId);
@@ -775,7 +784,7 @@ function placePop(anchor) {
 }
 addEventListener('resize', () => placePop($('pop')._anchor));
 function closePop() { $('pop').hidden = true; $('pop').innerHTML = '' }
-document.addEventListener('mousedown', e => { if (!$('pop').hidden && !e.target.closest('#pop') && !e.target.closest('td.cell')) closePop() });
+document.addEventListener('mousedown', e => { if (!$('pop').hidden && !e.target.closest('#pop')) closePop() });
 
 function cellLabel(k) {
   const t = parseKey(k);
@@ -784,10 +793,14 @@ function cellLabel(k) {
   const po = M.post.get(t.post), sh = M.shift.get(po.shift_id);
   return { title: `${sh.name} · ${po.name}`, sub: `${DAYS_LONG[t.wd]}${sh.time_label ? ' · ' + sh.time_label : ''} · min ${po.min_staff}, max ${po.max_staff}` };
 }
-function openPicker(td) {
+function openPicker(td, prefill = '') {
   const k = td.dataset.k, t = parseKey(k), L = cellLabel(k);
+  selectCell(k);
   const render = (p, f = '') => {
-    const inCell = new Set(t.post === 'bench' ? S.data.bench.filter(b => b.weekday === t.wd).map(b => b.staff_id) : S.data.assignments.filter(a => a.weekday === t.wd && a.post_id === t.post).map(a => a.staff_id));
+    const here = t.post === 'bench'
+      ? S.data.bench.filter(b => b.weekday === t.wd).map(b => b.staff_id)
+      : S.data.assignments.filter(a => a.weekday === t.wd && a.post_id === t.post).sort((x, y) => x.sort - y.sort).map(a => a.staff_id);
+    const inCell = new Set(here);
     const mine = deptStaff(S.deptId), ids = new Set(mine.map(s => s.id));
     const others = S.meta.staff.filter(s => s.active && !ids.has(s.id));
     const ff = s => !f || s.display_name.toLowerCase().includes(f.toLowerCase());
@@ -795,20 +808,30 @@ function openPicker(td) {
       const today = S.data.assignments.filter(a => a.weekday === t.wd && a.staff_id === s.id && !(a.post_id === t.post));
       const bn = S.data.bench.some(b => b.weekday === t.wd && b.staff_id === s.id) && t.post !== 'bench';
       const pp = A.people.get(s.id);
-      let meta = today.map(a => a.post_id ? M.shift.get(M.post.get(a.post_id).shift_id).name : 'Day off').join(', ');
+      let meta = [...new Set(today.map(a => a.post_id ? M.shift.get(M.post.get(a.post_id).shift_id).name : 'Day off'))].join(', ');
       if (bn) meta = 'Benched';
       const cnt = pp ? `${pp.duties}/${pp.target}` : '';
-      return `<button class="opt ${inCell.has(s.id) ? 'in' : ''}" data-s="${s.id}"><span class="ck">${ICON.check}</span>${esc(s.display_name)}<span class="meta ${meta ? 'warn' : ''}">${esc(meta || '')}${meta && cnt ? ' · ' : ''}${cnt}</span></button>`;
+      return `<button class="opt ${inCell.has(s.id) ? 'in' : ''}" data-s="${s.id}">${avatar(s.id, s.display_name)}<span class="ck">${ICON.check}</span><span class="on">${esc(s.display_name)}</span><span class="meta ${meta ? 'warn' : ''}">${esc(meta || '')}${meta && cnt ? ' · ' : ''}${cnt}</span></button>`;
     };
-    const a = mine.filter(ff), b = others.filter(ff);
-    p.querySelector('.pb').innerHTML = (a.map(opt).join('') || '<div class="empty">No match</div>') + (b.length && f ? '<div class="lbl2">Other departments</div>' + b.map(opt).join('') : '');
+    // Pinned: people already in this cell, in cell order. Then everyone else.
+    const pin = here.map(id => M.staff.get(id)).filter(Boolean).filter(ff);
+    const a = mine.filter(s => !inCell.has(s.id)).filter(ff), b = others.filter(s => !inCell.has(s.id)).filter(ff);
+    p.querySelector('.pb').innerHTML =
+      (pin.length ? `<div class="lbl2 pinh">In this cell · ${pin.length}</div><div class="pinned">${pin.map(opt).join('')}</div>` : '')
+      + (a.length ? `<div class="lbl2">${pin.length ? 'Add someone' : 'Staff'}</div>` + a.map(opt).join('') : '')
+      + (b.length && f ? '<div class="lbl2">Other departments</div>' + b.map(opt).join('') : '')
+      + (!pin.length && !a.length && !(b.length && f) ? '<div class="empty">No match</div>' : '');
   };
   openPop(td, `<div class="ph2"><b>${esc(L.title)}</b><span>${esc(L.sub)}</span></div>
-    <div style="padding:9px 12px 0"><input type="search" placeholder="Search to add…" style="width:100%" id="pkf" autocomplete="off"></div>
-    <div class="pb"></div><div class="pf"><span class="mini">Click to add or remove · Enter adds the first match</span></div>`, p => {
-    render(p); const inp = p.querySelector('#pkf'); setTimeout(() => inp.focus(), 20);
+    <div style="padding:9px 12px 0"><input type="search" placeholder="Search to add…" style="width:100%" id="pkf" autocomplete="off" value="${esc(prefill)}"></div>
+    <div class="pb"></div><div class="pf"><span class="mini">Click to add or remove · Enter adds the first match · Esc closes</span></div>`, p => {
+    const inp = p.querySelector('#pkf'); render(p, prefill.trim());
+    setTimeout(() => { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length) }, 20);
     inp.oninput = () => render(p, inp.value.trim());
-    inp.onkeydown = e => { if (e.key === 'Enter') { const b = p.querySelector('.opt'); b && b.click(); inp.value = ''; render(p) } if (e.key === 'Escape') closePop() };
+    inp.onkeydown = e => {
+      if (e.key === 'Enter') { e.preventDefault(); const b = p.querySelector('.opt:not(.in)') || p.querySelector('.opt'); b && b.click(); inp.value = '' }
+      if (e.key === 'Escape') { e.stopPropagation(); closePop() }
+    };
     p.querySelector('.pb').onclick = async e => {
       const b = e.target.closest('.opt'); if (!b) return;
       const sid = b.dataset.s, isIn = b.classList.contains('in');
@@ -816,9 +839,38 @@ function openPicker(td) {
         if (isIn) { if (t.post === 'bench') S.data.bench = S.data.bench.filter(x => !(x.weekday === t.wd && x.staff_id === sid)); else S.data.assignments = S.data.assignments.filter(x => !(x.weekday === t.wd && x.post_id === t.post && x.staff_id === sid)) }
         else place(sid, k);
       });
-      render(p, inp.value.trim());
+      render(p, inp.value.trim()); inp.focus();
     };
   });
+}
+
+/* ---- cell selection (edit mode): click selects, double-click or Enter opens the picker ---- */
+function selectCell(k) {
+  S.sel = k || null;
+  document.querySelectorAll('#grid td.csel').forEach(x => x.classList.remove('csel'));
+  const td = k && document.querySelector(`#grid td.cell[data-k="${k}"]`);
+  if (td) td.classList.add('csel');
+}
+function selTd() { return S.sel && document.querySelector(`#grid td.cell[data-k="${S.sel}"]`) }
+function moveSel(dr, dc) {
+  const rows = [...document.querySelectorAll('#grid tbody tr')];
+  let td = selTd();
+  if (!td) { const f = rows[0] && rows[0].querySelector('td.cell'); if (f) selectCell(f.dataset.k); return }
+  const r = rows.indexOf(td.parentElement), cells = [...td.parentElement.querySelectorAll('td.cell')], c = cells.indexOf(td);
+  const nr = Math.max(0, Math.min(rows.length - 1, r + dr)), ncells = [...rows[nr].querySelectorAll('td.cell')];
+  const nc = Math.max(0, Math.min(ncells.length - 1, c + dc));
+  selectCell(ncells[nc].dataset.k);
+  ncells[nc].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function clearCell(k) {
+  const t = parseKey(k);
+  const n = t.post === 'bench' ? S.data.bench.filter(b => b.weekday === t.wd).length : S.data.assignments.filter(a => a.weekday === t.wd && a.post_id === t.post).length;
+  if (!n) return;
+  mutate(() => {
+    if (t.post === 'bench') S.data.bench = S.data.bench.filter(b => b.weekday !== t.wd);
+    else S.data.assignments = S.data.assignments.filter(a => !(a.weekday === t.wd && a.post_id === t.post));
+  });
+  toast(`Cleared ${n} ${n === 1 ? 'person' : 'people'}`, { action: 'Undo', onAction: undo });
 }
 
 function openChipMenu(chip) {
@@ -896,7 +948,11 @@ $('gridScroll').addEventListener('click', e => {
     return openChipMenu(chip);
   }
   const td = e.target.closest('td.cell');
-  if (td && !S.swapMode) openPicker(td);
+  if (td && !S.swapMode) selectCell(td.dataset.k);
+});
+$('gridScroll').addEventListener('dblclick', e => {
+  if (!S.editing || S.swapMode || e.target.closest('.chip')) return;
+  const td = e.target.closest('td.cell'); if (td) { getSelection().removeAllRanges(); openPicker(td) }
 });
 
 /* ---- save / publish ---- */
@@ -982,7 +1038,7 @@ async function publish() {
 async function selectVersion(id) {
   closePop();
   if (S.editing && S.dirty) await saveNow();
-  S.verId = id; S.undo = []; S.redo = []; S.swapMode = false; S.swapSel = null; S.dirty = false; S.saveState = 'saved';
+  S.verId = id; S.sel = null; S.undo = []; S.redo = []; S.swapMode = false; S.swapSel = null; S.dirty = false; S.saveState = 'saved';
   const v = curVer();
   S.editing = !!(v && v.status === 'draft' && S.admin);
   if (v) { $('gridScroll').innerHTML = '<div class="sk"></div>'; S.data = clone(S.cache[id] || await API.version(id)); S.cache[id] = clone(S.data) }
@@ -1032,12 +1088,22 @@ $('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab
 
 addEventListener('keydown', e => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable;
-  if (e.key === 'Escape') { if ($('modal').classList.contains('s')) closeModal(null); else if (!$('pop').hidden) closePop(); else if (S.swapMode) { S.swapMode = false; S.swapSel = null; renderToolbar(); renderGrid() } else if (S.find) setFind(null); else if (S.focus && !typing) setFocus(null) }
+  if (e.key === 'Escape') { if ($('modal').classList.contains('s')) closeModal(null); else if (!$('pop').hidden) closePop(); else if (S.swapMode) { S.swapMode = false; S.swapSel = null; renderToolbar(); renderGrid() } else if (S.find) setFind(null); else if (S.sel && !typing) selectCell(null); else if (S.focus && !typing) setFocus(null) }
   if (typing || $('modal').classList.contains('s')) return;
   if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo() }
   if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
+  if (S.editing && S.sel && !e.ctrlKey && !e.metaKey && !e.altKey && $('pop').hidden) {
+    const mv = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+    if (mv) { e.preventDefault(); return moveSel(...mv) }
+    if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); const td = selTd(); if (td) openPicker(td); return }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return clearCell(S.sel) }
+    if (/^[a-z]$/i.test(e.key) && e.key.toLowerCase() !== 's') { e.preventDefault(); const td = selTd(); if (td) openPicker(td, e.key); return }
+  }
   if (S.editing && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) $('swapBtn').click();
   if (e.key === '/' && S.tab === 'roster') { e.preventDefault(); $('find').focus() }
+  if (S.tab === 'roster' && !e.ctrlKey && !e.metaKey && (e.key === '+' || e.key === '=')) setZoom((S.zoom || 1) * 1.15);
+  if (S.tab === 'roster' && !e.ctrlKey && !e.metaKey && e.key === '-') setZoom((S.zoom || 1) / 1.15);
+  if (S.editing && !S.sel && /^Arrow/.test(e.key) && $('pop').hidden) { e.preventDefault(); moveSel(0, 0) }
   if (S.tab === 'roster' && /^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { const sh = shiftsOf(S.deptId).filter(x => postsOf(x.id).length), n = +e.key; if (n === 0) setFocus(null); else if (sh[n - 1]) setFocus(sh[n - 1].id) }
 });
 

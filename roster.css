@@ -436,3 +436,27 @@ header.app .tabs button.act{border-color:transparent;box-shadow:0 1px 3px #0f1f1
 
 /* smooth morph between whole week and a focused shift */
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.28s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+
+/* ---------- manual zoom ---------- */
+.fitsize{position:relative}
+.zctl{display:flex;align-items:center;gap:2px;padding:3px;border-radius:11px;background:#fff;border:1px solid var(--line);box-shadow:0 1px 2px #0000000a;margin-left:auto;flex:none}
+.zctl button{height:28px;min-width:28px;padding:0 6px;border-radius:8px;display:grid;place-items:center;color:#475569;font-weight:700;font-size:12px;font-variant-numeric:tabular-nums;transition:background .12s,color .12s}
+.zctl button:hover{background:#f1f5f4;color:var(--t)}
+.zctl button svg{width:14px;height:14px;stroke-width:2.4}
+.zctl #zPct{min-width:52px}
+.zctl #zPct.adj{color:var(--gd);background:#ecfdf5}
+.focusbar .hintbar{flex:1}
+
+/* ---------- selected cell ---------- */
+.editing .grid td.cell.csel{box-shadow:inset 0 0 0 2px var(--g),0 0 0 3px #10b98133;background:#f0fdf8;z-index:1}
+.editing .grid td.cell.csel .ph{color:var(--g)}
+.editing .grid td.cell{user-select:none}
+
+/* ---------- picker: avatars + pinned "In this cell" ---------- */
+.pop .opt .av{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:9.5px;font-weight:800;background:hsl(var(--h) 70% 92%);color:hsl(var(--h) 50% 30%);flex:none;order:1}
+.pop .opt .ck{order:0}.pop .opt .on{order:2;font-weight:600}.pop .opt .meta{order:3}
+.pop .lbl2{font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--m);margin:6px 4px 2px}
+.pop .lbl2.pinh{color:var(--gd);margin-top:0}
+.pop .pinned{display:flex;flex-direction:column;gap:2px;padding:4px;margin:0 -4px 6px;border-radius:12px;background:#f0fdf4;border:1px solid #bbf7d0}
+.pop .pinned .opt:hover{background:#dcfce7}
+.focusbar .hintbar{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
