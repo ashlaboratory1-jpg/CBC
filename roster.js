@@ -765,9 +765,10 @@ function onDrop(ev) {
 /* ---- popovers ---- */
 /* Popover: filled first, then placed on the side of the anchor with more room, height capped to that room.
    Above the anchor it is pinned by its bottom edge, so a shrinking list (search) stays attached. */
-function openPop(anchor, html, onBind) {
+function openPop(anchor, html, onBind, opts = {}) {
   const p = $('pop'); p.innerHTML = html; p.hidden = false;
-  p.style.top = p.style.bottom = 'auto'; p.style.maxHeight = 'none'; p.style.left = '-9999px';
+  p._side = !!opts.side; p.classList.toggle('side', p._side);
+  p.style.top = p.style.bottom = 'auto'; p.style.maxHeight = 'none'; p.style.height = ''; p.style.left = '-9999px';
   onBind && onBind(p);
   placePop(anchor);
   p._anchor = anchor;
@@ -775,6 +776,17 @@ function openPop(anchor, html, onBind) {
 function placePop(anchor) {
   const p = $('pop'); if (p.hidden || !anchor || !anchor.isConnected) return;
   const r = anchor.getBoundingClientRect(), w = p.offsetWidth || 300, gap = 8, M = 12;
+  if (p._side) {
+    // Side panel: 80% of the window tall, centred vertically, to the right of the cell (left if no room).
+    const h = Math.round(innerHeight * .8), top = Math.round((innerHeight - h) / 2), g = 12;
+    let left = r.right + g, side = 'right';
+    if (left + w > innerWidth - M) { left = r.left - g - w; side = 'left' }
+    left = Math.min(Math.max(M, left), innerWidth - w - M);
+    Object.assign(p.style, { top: top + 'px', bottom: 'auto', left: left + 'px', height: h + 'px', maxHeight: h + 'px' });
+    p.dataset.side = side;
+    p.style.setProperty('--ay', Math.min(h - 22, Math.max(22, r.top + r.height / 2 - top)) + 'px');
+    return;
+  }
   p.style.maxHeight = 'none';
   const natural = Math.min(p.scrollHeight, 560);
   const below = innerHeight - r.bottom - gap - M, above = r.top - gap - M;
@@ -841,7 +853,7 @@ function openPicker(td, prefill = '') {
       });
       render(p, inp.value.trim()); inp.focus();
     };
-  });
+  }, { side: true });
 }
 
 /* ---- cell selection (edit mode): click selects, double-click or Enter opens the picker ---- */

@@ -460,3 +460,16 @@ header.app .tabs button.act{border-color:transparent;box-shadow:0 1px 3px #0f1f1
 .pop .pinned{display:flex;flex-direction:column;gap:2px;padding:4px;margin:0 -4px 6px;border-radius:12px;background:#f0fdf4;border:1px solid #bbf7d0}
 .pop .pinned .opt:hover{background:#dcfce7}
 .focusbar .hintbar{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+
+/* ---------- picker as a tall side panel beside the cell ---------- */
+.pop.side{width:360px;overflow:visible;animation:sidein .18s cubic-bezier(.2,.8,.2,1)}
+.pop.side[data-side="left"]{animation-name:sideinl}
+@keyframes sidein{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:none}}
+@keyframes sideinl{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+.pop.side>*{position:relative;z-index:1}
+.pop.side .ph2{border-radius:14px 14px 0 0;background:#fff}
+.pop.side .pf{border-radius:0 0 14px 14px;background:#fff}
+.pop.side .pb{flex:1 1 auto}
+.pop.side::before{content:"";position:absolute;top:calc(var(--ay) - 9px);width:18px;height:18px;background:#fff;border:1px solid var(--line);transform:rotate(45deg);z-index:0}
+.pop.side[data-side="right"]::before{left:-9px;border-right:0;border-top:0}
+.pop.side[data-side="left"]::before{right:-9px;border-left:0;border-bottom:0}
