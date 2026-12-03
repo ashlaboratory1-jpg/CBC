@@ -1,4 +1,4 @@
-const V = 'autolab-v4.1';
+const V = 'autolab-v4.2';
 const SHELL = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'roster.html', 'roster.css', 'roster.js', 'vendor/supabase.js', 'vendor/sortable.min.js', 'assets/aurora-logo.png', 'assets/iso-badge.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL))); self.skipWaiting(); });

@@ -16,10 +16,6 @@
 <header class="app">
   <div class="logo"><i><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h2M14 14h2M8 18h2M14 18h2"/></svg></i>
     <div><h1>Duty Roster</h1><div class="sub">Aurora Specialized Hospital · Laboratory Services</div></div></div>
-  <nav class="topnav" aria-label="Main menu">
-    <a href="./"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3"/></svg>AutoLab</a>
-    <a href="roster.html" class="act" aria-current="page"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>Roster</a>
-  </nav>
   <div class="tabs" role="tablist" id="tabs">
     <button data-tab="roster" class="act"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 10v11M15 10v11"/></svg>Roster</button>
     <button data-tab="summary"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Summary</button>
@@ -27,6 +23,7 @@
     <button data-tab="settings" data-admin hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
   </div>
   <div class="grow"></div>
+  <a class="applink" href="./" title="Open AutoLab"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3"/></svg>AutoLab<svg class="ext" viewBox="0 0 24 24"><path d="M7 17L17 7M9 7h8v8"/></svg></a>
   <div id="authBox"></div>
 </header>
 
@@ -36,11 +33,7 @@
   <section id="tab-roster">
     <!-- one command bar: view mode on the left/right, edit mode swaps the right side -->
     <div class="cmd" id="cmd">
-      <div class="seg" id="depts"></div>
-      <div class="vsel" title="Choose a roster version"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>
-        <select id="ver" aria-label="Roster version"></select></div>
-      <span id="verBadge"></span>
-      <button class="badge" id="issBadge" hidden></button>
+      <nav class="dtabs" id="depts" aria-label="Choose a roster"></nav>
 
       <div class="grow"></div>
 
@@ -68,6 +61,11 @@
 
     <div class="setupbar" id="setupBar" hidden></div>
     <div class="focusbar">
+      <div class="vsel" title="Choose a roster version"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>
+        <select id="ver" aria-label="Roster version"></select></div>
+      <span id="verBadge"></span>
+      <button class="badge" id="issBadge" hidden></button>
+      <span class="fbsep"></span>
       <div class="fseg" id="focusSeg" hidden></div>
       <div class="hintbar" id="editHint" hidden></div>
       <div class="zctl" id="zoomCtl" title="Zoom (Ctrl + scroll, or + / −)"><button data-z="-" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button><button data-z="fit" id="zPct" title="Fit to screen">100%</button><button data-z="+" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>

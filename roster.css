@@ -619,3 +619,55 @@ header.app .tabs button.act{border-color:transparent;box-shadow:0 1px 3px #0f1f1
 .setupbar>svg{width:22px;height:22px;color:var(--gd);flex:none}
 .setupbar>div{flex:1;min-width:0}
 .setupbar span{color:#475569}
+
+/* =====================================================================
+   Clean chrome: each control level has its own look
+   1 header page tabs (underline)  2 roster tabs (big, bold)  3 quiet sub-bar
+   ===================================================================== */
+/* 1 — header */
+header.app{padding-top:0;padding-bottom:0;min-height:60px;align-items:stretch;gap:22px;background:#fffffff2}
+header.app>.logo,header.app>#authBox,header.app>.applink{align-self:center}
+header.app .tabs{align-self:stretch;margin:0;padding:0;background:none;border:0;border-radius:0;gap:6px}
+header.app .tabs button{height:100%;padding:0 12px;border-radius:0;border:0;border-bottom:2.5px solid transparent;color:#64748b;font-size:13.5px;font-weight:700;background:none;box-shadow:none}
+header.app .tabs button svg{width:16px;height:16px}
+header.app .tabs button:hover{color:var(--t);background:none}
+header.app .tabs button.act{color:var(--t);border-bottom-color:var(--g);background:none;box-shadow:none}
+header.app .tabs button.act svg{color:var(--g)}
+.applink{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:9px;color:#64748b;font-weight:700;font-size:13px;text-decoration:none;transition:background .12s,color .12s}
+.applink:hover{background:#f1f5f4;color:var(--t)}
+.applink svg{width:15px;height:15px}
+.applink .ext{width:12px;height:12px;opacity:.6}
+
+/* 2 — roster (department) tabs + actions, on a plain line */
+.cmd,.is-editing .cmd{background:none;border:0;border-bottom:1px solid #e2e8e5;border-radius:0;box-shadow:none;padding:0;margin:0 0 8px;gap:12px;align-items:stretch}
+.cmd>.cmd-view,.cmd>.cmd-edit{align-self:center;padding:6px 0}
+.dtabs{display:flex;gap:4px;align-self:stretch}
+.dtabs button{position:relative;padding:12px 14px 11px;font-size:15px;font-weight:700;color:#64748b;border-radius:10px 10px 0 0;transition:color .15s,background .15s;white-space:nowrap}
+.dtabs button:hover{color:var(--t);background:#f6f8f7}
+.dtabs button.act{color:var(--t);font-weight:800}
+.dtabs button.act::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:3px;border-radius:3px 3px 0 0;background:var(--g)}
+.cmd .find input{background:#fff;border-color:var(--line)}
+.is-editing .cmd-edit{padding:6px 10px;border-radius:12px;background:#f5f3ff;border:1px solid #ddd6fe}
+
+/* 3 — quiet sub-bar: version, checks, view filter, zoom (no boxes) */
+.focusbar{gap:10px;margin:0 0 10px;min-height:32px}
+.focusbar .vsel select{background:transparent;border-color:transparent;padding:5px 26px 5px 28px;font-size:13px;font-weight:700;color:#334155;min-width:0}
+.focusbar .vsel select:hover{background:#f1f5f4}
+.focusbar .vsel svg{left:7px}
+.focusbar .badge{font-size:11.5px;padding:3px 9px}
+.fbsep{width:1px;height:20px;background:#e2e8e5;flex:none}
+.focusbar .fseg{background:none;border:0;box-shadow:none;padding:0;gap:2px}
+.focusbar .fseg .fl{display:none}
+.focusbar .fseg button{padding:4px 10px;border-radius:99px;font-size:12.5px;font-weight:600;color:#64748b;border:1px solid transparent}
+.focusbar .fseg button small{display:none}
+.focusbar .fseg button:hover{background:#f1f5f4;color:var(--t)}
+.focusbar .fseg button.act{background:color-mix(in srgb,var(--c,#e2e8f0) 55%,#fff);border-color:color-mix(in srgb,var(--c,#cbd5e1),#0f172a 15%);color:var(--t);font-weight:700;box-shadow:none}
+.focusbar .fseg button[data-focus=""].act{background:#0f172a;border-color:#0f172a;color:#fff}
+.focusbar .fseg button[data-focus=""].act svg{color:#fff}
+.focusbar .fseg button .dot{box-shadow:none;width:8px;height:8px}
+.focusbar .hintbar{font-size:11.5px;color:#94a3b8}
+.focusbar .hintbar b{color:#7c3aed}
+.zctl{background:none;border:0;box-shadow:none;padding:0}
+.zctl button{height:26px;min-width:26px;color:#94a3b8}
+.zctl #zPct{min-width:46px;color:#64748b}
+.wrap{padding-top:6px}

@@ -1713,7 +1713,7 @@ async function setupSplitRosters(btn) {
 async function init() {
   if (DEMO) {
     $('demoBanner').hidden = false;
-    document.querySelectorAll('.topnav a[href="./"]').forEach(a => a.href = './');
+    document.querySelectorAll('.applink').forEach(a => a.href = './');
     await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'roster-demo.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s) });
     API = demoApi(); window.API = API;
   }
