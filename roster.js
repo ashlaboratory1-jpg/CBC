@@ -400,7 +400,7 @@ function renderGrid() {
   h += '</tr></thead><tbody>';
   const idx = S.data.assignments.map((a, i) => [a, i]);
   for (let wd = 0; wd < 7; wd++) {
-    h += `<tr class="${wd === tw ? 'today' : ''}"><th class="day"><span class="dn">${DAYS[wd]}</span><span class="dl">${wd === tw ? 'Today' : DAYS_LONG[wd]}</span></th>`;
+    h += `<tr class="${S.day === wd ? 'dsel' : S.day != null ? 'ddim' : ''}"><th class="day" data-day="${wd}" title="${S.day === wd ? 'Close ' + DAYS_LONG[wd] : 'Show ' + DAYS_LONG[wd] + ' details'}"><span class="dn">${DAYS[wd]}</span><span class="dl">${DAYS_LONG[wd]}</span></th>`;
     const dayA = idx.filter(([a]) => a.weekday === wd);
     cols.forEach(({ post, shift }, j) => {
       const k = wd + '|' + post.id, c = A && A.cells.get(k), here = dayA.filter(([a]) => a.post_id === post.id).sort((x, y) => x[0].sort - y[0].sort);
@@ -450,7 +450,7 @@ function fitNow() {
     p.style.width = (W / z) + 'px';
     const h = p.offsetHeight;
     const rows = [...p.querySelectorAll('.grid tbody tr')];
-    if (h * z < H - 2 && rows.length) { const extra = (H / z - h) / rows.length; rows.forEach(tr => tr.style.height = (tr.offsetHeight + extra) + 'px') }
+    if (h * z < H - 2 && rows.length) { const wt = tr => tr.classList.contains('dsel') ? 3 : 1, W8 = rows.reduce((t, tr) => t + wt(tr), 0), extra = (H / z - h) / W8; rows.forEach(tr => tr.style.height = (tr.offsetHeight + extra * wt(tr)) + 'px') }
     const zf = Math.max(.4, Math.min(2.6, z * (S.zoom || 1)));
     if ((S.zoom || 1) !== 1) rows.forEach(tr => tr.style.height = '');
     const hh = p.offsetHeight;
@@ -505,6 +505,7 @@ async function saveMeta(t, id, patch) {
 paperEl.addEventListener('click', async e => {
   if (e.target.closest('[data-ed]') && canEdit()) return;
   const zf = e.target.closest('[data-focus]'); if (zf && !e.target.closest('[data-op],label,input,.op')) return setFocus(zf.dataset.focus);
+  const dd = e.target.closest('th.day[data-day]'); if (dd) return setDay(+dd.dataset.day);
   const tg = e.target.closest('[data-tog]');
   if (tg) { const k = tg.dataset.tog; if (k === 'head') setPref('head_open', S.headOpen = !S.headOpen); else setPref('foot_open', S.footOpen = !S.footOpen); renderPaperHead(); renderPaperFoot(); fitNow(); if (k === 'foot' && S.footOpen && canEdit()) { const n = document.querySelector('#paperFoot [data-ed]'); n && n.scrollIntoView({ block: 'nearest' }) } return }
   const eb = e.target.closest('#effBtn');
@@ -645,9 +646,55 @@ function flashCell(k) {
 }
 
 function setFind(id) {
+  if (id && S.day != null) { S.day = null; renderDay() }
   S.find = id || null; $('find').value = id ? staffName(id) : ''; $('findClear').hidden = !id; $('findKbd').hidden = !!id;
   renderGrid(); renderPerson();
 }
+/* Day focus: clicking a day name enlarges that row, fades the others and shows the day's details above
+   the roster. It shares the top slot with a person's week, so opening one closes the other. */
+function setDay(wd) {
+  wd = wd == null || wd === S.day ? null : wd;
+  const go = () => {
+    S.day = wd;
+    if (wd != null && S.find) { S.find = null; $('find').value = ''; $('findClear').hidden = true; $('findKbd').hidden = false; renderPerson() }
+    renderGrid(); renderDay(); fitNow();
+  };
+  if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(go); else go();
+}
+function renderDay() {
+  const el = $('dayInfo'), wd = S.day, d = dept();
+  if (wd == null || !d || !curVer()) { if (!el.hidden) { el.hidden = true; el.innerHTML = '' } return }
+  const as = S.data.assignments.filter(a => a.weekday === wd);
+  const names = list => list.length ? list.map(id => `<span class="dn1">${esc(staffName(id))}</span>`).join('') : '<span class="dnone">Nobody</span>';
+  const shifts = shiftsOf(d.id).filter(s => postsOf(s.id).length);
+  const blocks = shifts.map(sh => {
+    const k = { M: 'm', E: 'e', N: 'n', O: 'o' }[cat(sh)];
+    const posts = postsOf(sh.id).map(po => {
+      const here = as.filter(a => a.post_id === po.id).sort(by('sort'));
+      const note = here.filter(a => a.timing_note).map(a => `${staffName(a.staff_id)}: ${a.timing_note}`);
+      return `<div class="dpost"><span class="dpn" title="${esc(po.name)}">${esc(po.name)}</span><div class="dnames">${names(here.map(a => a.staff_id))}</div>${note.length ? `<div class="dnote">${esc(note.join(' · '))}</div>` : ''}</div>`;
+    }).join('');
+    const n = new Set(as.filter(a => a.post_id && postsOf(sh.id).some(p => p.id === a.post_id)).map(a => a.staff_id)).size;
+    const np = postsOf(sh.id).length;
+    return `<div class="dblk k-${k}" style="--c:${esc(sh.color || '#F1F5F9')};flex:${np} 1 0"><div class="dhead"><span class="pchip">${esc(sh.name)}</span>${sh.time_label ? `<span class="tchip">${esc(sh.time_label)}</span>` : ''}<span class="dcount">${n}</span></div><div class="dposts" style="--n:${np}">${posts}</div></div>`;
+  }).join('');
+  const off = as.filter(a => !a.post_id).sort(by('sort')).map(a => a.staff_id);
+  const bench = S.data.bench.filter(b => b.weekday === wd);
+  const onDuty = new Set(as.filter(a => a.post_id).map(a => a.staff_id)).size;
+  el.innerHTML = `<div class="dwho"><span class="dbig">${DAYS_LONG[wd]}</span><span class="dsum"><b>${onDuty}</b> on duty · <b>${off.length}</b> off${bench.length ? ` · <b>${bench.length}</b> benched` : ''}</span>
+      <span class="dnav"><button data-dnav="-1" title="Previous day (←)">‹</button><button data-dnav="1" title="Next day (→)">›</button></span></div>
+    <div class="dblocks">${blocks}
+      <div class="dblk k-off"><div class="dhead"><span class="pchip">Day off</span><span class="dcount">${off.length}</span></div><div class="dnames">${names(off)}</div>
+      ${bench.length ? `<div class="dhead" style="margin-top:6px"><span class="pchip kb">Bench</span></div><div class="dnames">${bench.map(b => `<span class="dn1" title="${esc(b.reason || '')}">${esc(staffName(b.staff_id))}${b.reason ? ' · ' + esc(b.reason) : ''}</span>`).join('')}</div>` : ''}</div>
+    </div>
+    <button class="px" data-dclose title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>`;
+  el.hidden = false;
+}
+$('dayInfo').addEventListener('click', e => {
+  if (e.target.closest('[data-dclose]')) return setDay(null);
+  const n = e.target.closest('[data-dnav]'); if (n) setDay((S.day + +n.dataset.dnav + 7) % 7);
+});
+
 /* Person strip above the roster: a day chip, then one bold duty chip per shift (coloured by shift type),
    its time chip and the post(s). Never covers the grid. */
 function renderPerson() {
@@ -675,7 +722,7 @@ function renderPerson() {
       + (bn ? `<span class="pchip k-bench">Benched${bn.reason ? ' · ' + esc(bn.reason) : ''}</span>` : '')
       + (off && !duties ? '<span class="pchip k-off">Day off</span>' : off ? '<span class="pchip k-warn" title="Also marked as day off">Also day off</span>' : '')
       + (!duties && !bn && !off ? '<span class="pnone">Not rostered</span>' : '');
-    days += `<div class="pday${wd === tw ? ' today' : ''}${!duties ? ' rest' : ''}"><span class="dchip">${DAYS[wd]}${wd === tw ? '<i>Today</i>' : ''}</span>${body}</div>`;
+    days += `<div class="pday${!duties ? ' rest' : ''}"><span class="dchip">${DAYS[wd]}</span>${body}</div>`;
   }
   const st = p ? `<span class="pstat ${p.state === 'ok' ? 'ok' : p.state}">${p.duties}/${p.target} duties${p.double ? ` · +${p.double} double` : ''} · ${p.off.size} off</span>` : '';
   el.innerHTML = `<div class="pwho">${avatar(s.id, s.display_name)}<div><span class="peye">This week</span><b>${esc(s.display_name)}</b>${st}</div></div>
@@ -762,7 +809,7 @@ async function mutate(fn) {
   snapshot(); fn(); normalise(); S.dirty = true;
   await afterChange(); scheduleSave();
 }
-async function afterChange() { A = analyse(S.data, S.deptId, OTHER); renderToolbar(); renderGrid(); renderSide(); renderPerson() }
+async function afterChange() { A = analyse(S.data, S.deptId, OTHER); renderToolbar(); renderGrid(); renderSide(); renderPerson(); renderDay() }
 function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.data)); S.data = JSON.parse(S.undo.pop()); S.dirty = true; afterChange(); scheduleSave() }
 function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.data)); S.data = JSON.parse(S.redo.pop()); S.dirty = true; afterChange(); scheduleSave() }
 
@@ -1106,13 +1153,13 @@ async function selectVersion(id) {
   if (v) { $('gridScroll').innerHTML = '<div class="sk"></div>'; S.data = clone(S.cache[id] || await API.version(id)); S.cache[id] = clone(S.data) }
   else S.data = { assignments: [], bench: [] };
   await refreshAnalysis();
-  renderToolbar(); renderGrid(); renderSide(); renderPerson();
+  renderToolbar(); renderGrid(); renderSide(); renderPerson(); renderDay();
   if (S.tab === 'summary') renderSummary();
   const u = new URL(location); u.searchParams.set('dept', S.deptId || ''); history.replaceState(null, '', u);
 }
 async function selectDept(id) {
   if (S.editing && S.dirty) await saveNow();
-  S.deptId = id; S.editing = false; S.focus = null;
+  S.deptId = id; S.editing = false; S.focus = null; S.day = null; renderDay();
   const v = inForce(id) || deptVersions(id)[0];
   await selectVersion(v ? v.id : null);
 }
@@ -1150,7 +1197,7 @@ $('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab
 
 addEventListener('keydown', e => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable;
-  if (e.key === 'Escape') { if ($('modal').classList.contains('s')) closeModal(null); else if (!$('pop').hidden) closePop(); else if (S.swapMode) { S.swapMode = false; S.swapSel = null; renderToolbar(); renderGrid() } else if (S.find) setFind(null); else if (S.sel && !typing) selectCell(null); else if (S.focus && !typing) setFocus(null) }
+  if (e.key === 'Escape') { if ($('modal').classList.contains('s')) closeModal(null); else if (!$('pop').hidden) closePop(); else if (S.swapMode) { S.swapMode = false; S.swapSel = null; renderToolbar(); renderGrid() } else if (S.day != null && !typing) setDay(null); else if (S.find) setFind(null); else if (S.sel && !typing) selectCell(null); else if (S.focus && !typing) setFocus(null) }
   if (typing || $('modal').classList.contains('s')) return;
   if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo() }
   if (S.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
@@ -1163,6 +1210,7 @@ addEventListener('keydown', e => {
   }
   if (S.editing && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) $('swapBtn').click();
   if (e.key === '/' && S.tab === 'roster') { e.preventDefault(); $('find').focus() }
+  if (S.day != null && !S.sel && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); return setDay((S.day + (e.key === 'ArrowRight' ? 1 : -1) + 7) % 7) }
   if (S.tab === 'roster' && !e.ctrlKey && !e.metaKey && (e.key === '+' || e.key === '=')) setZoom((S.zoom || 1) * 1.15);
   if (S.tab === 'roster' && !e.ctrlKey && !e.metaKey && e.key === '-') setZoom((S.zoom || 1) / 1.15);
   if (S.editing && !S.sel && /^Arrow/.test(e.key) && $('pop').hidden) { e.preventDefault(); moveSel(0, 0) }

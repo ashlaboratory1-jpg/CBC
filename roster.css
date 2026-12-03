@@ -562,3 +562,53 @@ header.app .tabs button.act{border-color:transparent;box-shadow:0 1px 3px #0f1f1
 .paper .grid th.day{background:#fff;border-right:1px solid #e8edeb}
 .paper .grid tbody th.day .dn{font-size:13.5px}
 .paper .grid .cell .nil{display:none}
+
+/* ---------- no "today" highlight; clickable day with enlarged row ---------- */
+.paper .grid tbody tr.today td,.paper .grid tbody tr.today th.day{background-image:none}
+.paper .grid tbody th.day[data-day]{cursor:pointer;transition:background .15s}
+.paper .grid tbody th.day[data-day]:hover{background:#f0fdf4}
+.paper .grid tbody th.day[data-day]:hover .dn{color:var(--gd)}
+.paper .grid tbody tr.ddim td .lst{opacity:.4;transition:opacity .2s}
+.paper .grid tbody tr.ddim th.day .dn{color:#94a3b8}
+.paper .grid tbody tr.dsel th.day{background:#0f172a;box-shadow:none}
+.paper .grid tbody tr.dsel th.day .dn{color:#fff;font-size:16px}
+.paper .grid tbody tr.dsel th.day .dl{color:#cbd5e1}
+.paper .grid tbody tr.dsel td{box-shadow:inset 0 2px 0 #0f172a,inset 0 -2px 0 #0f172a}
+.paper .grid tbody tr.dsel .chip{font-size:14.5px;padding:6px 12px;border-radius:9px}
+.paper .grid tbody tr.dsel .chip small{font-size:11px}
+.paper .grid tbody tr.dsel .lst{gap:6px}
+
+/* ---------- day detail strip (above the roster) ---------- */
+#dayInfo{display:flex;align-items:stretch;gap:14px;margin:0 0 10px;padding:10px 12px;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px #0000000a,0 10px 28px -20px #0f1f1a40;animation:fadein .2s ease}
+#dayInfo[hidden]{display:none}
+#dayInfo .dwho{display:flex;flex-direction:column;justify-content:center;gap:4px;flex:none;padding-right:14px;border-right:1px solid var(--line)}
+#dayInfo .dbig{display:inline-block;padding:4px 12px;border-radius:9px;background:#0f172a;color:#fff;font-size:15px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;width:max-content}
+#dayInfo .dsum{font-size:12px;color:var(--m)}
+#dayInfo .dsum b{color:var(--t)}
+#dayInfo .dnav{display:flex;gap:4px}
+#dayInfo .dnav button{width:28px;height:24px;border-radius:7px;border:1px solid var(--line);font-size:16px;font-weight:700;line-height:1;color:#475569}
+#dayInfo .dnav button:hover{background:#f0fdf4;color:var(--gd);border-color:#a7f3d0}
+#dayInfo .dblocks{display:flex;gap:8px;flex:1;min-width:0;overflow-x:auto}
+#dayInfo .dblk{flex:1 1 0;min-width:150px;padding:8px;border-radius:12px;background:color-mix(in srgb,var(--c,#f8fafc) 35%,#fff);border:1px solid color-mix(in srgb,var(--c,#e2e8f0),#0f172a 10%);display:flex;flex-direction:column;gap:6px}
+#dayInfo .dblk.k-off{background:#f8fafc;border-color:#e2e8f0;flex:.8 1 0}
+#dayInfo .dhead{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+#dayInfo .k-m{--k:#059669;--kt:#d1fae5;--kd:#065f46}
+#dayInfo .k-e{--k:#d97706;--kt:#fef3c7;--kd:#92400e}
+#dayInfo .k-n{--k:#7c3aed;--kt:#ede9fe;--kd:#5b21b6}
+#dayInfo .k-o{--k:#0369a1;--kt:#e0f2fe;--kd:#075985}
+#dayInfo .pchip{display:inline-block;padding:2px 9px;border-radius:7px;font-size:12px;font-weight:800;color:#fff;background:var(--k,#475569);white-space:nowrap}
+#dayInfo .pchip.kb{background:#fb923c}
+#dayInfo .k-off .pchip{background:#64748b}
+#dayInfo .tchip{display:inline-block;padding:2px 7px;border-radius:7px;font-size:11px;font-weight:700;background:var(--kt);color:var(--kd);white-space:nowrap}
+#dayInfo .dcount{margin-left:auto;font-size:11px;font-weight:800;color:#475569;background:#ffffffb3;border-radius:99px;padding:1px 7px}
+#dayInfo .dpost{display:flex;flex-direction:column;gap:3px;padding-top:4px;border-top:1px dashed color-mix(in srgb,var(--c,#e2e8f0),#0f172a 15%)}
+#dayInfo .dpn{font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dayInfo .dnames{display:flex;flex-wrap:wrap;gap:4px}
+#dayInfo .dn1{display:inline-block;padding:2px 8px;border-radius:7px;background:#fff;border:1px solid #0f172a14;font-size:12.5px;font-weight:700;white-space:nowrap}
+#dayInfo .dnone{font-size:11.5px;color:#94a3b8;font-style:italic}
+#dayInfo .dnote{font-size:10.5px;color:#475569}
+#dayInfo .px{align-self:flex-start;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:var(--m);flex:none}
+#dayInfo .px:hover{background:#f1f5f4;color:var(--t)}
+#dayInfo .dposts{display:grid;grid-template-columns:repeat(var(--n,1),minmax(0,1fr));gap:8px}
+#dayInfo .dblk{min-width:0}
+#dayInfo .dblk.k-off{flex:1.2 1 0!important}
