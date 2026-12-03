@@ -612,3 +612,10 @@ header.app .tabs button.act{border-color:transparent;box-shadow:0 1px 3px #0f1f1
 #dayInfo .dposts{display:grid;grid-template-columns:repeat(var(--n,1),minmax(0,1fr));gap:8px}
 #dayInfo .dblk{min-width:0}
 #dayInfo .dblk.k-off{flex:1.2 1 0!important}
+
+/* ---------- one-time setup banner ---------- */
+.setupbar{display:flex;align-items:center;gap:12px;margin:0 0 10px;padding:10px 14px;border-radius:14px;background:linear-gradient(90deg,#ecfdf5,#f0f9ff);border:1px solid #a7f3d0;font-size:13px;animation:fadein .2s ease}
+.setupbar[hidden]{display:none}
+.setupbar>svg{width:22px;height:22px;color:var(--gd);flex:none}
+.setupbar>div{flex:1;min-width:0}
+.setupbar span{color:#475569}

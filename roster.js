@@ -107,7 +107,7 @@ function demoApi() {
   const load = () => { try { const d = JSON.parse(localStorage.getItem(K)); if (d && d.departments) return d } catch (e) { } return clone(window.ROSTER_DEMO_SEED) };
   let db = load();
   const save = () => localStorage.setItem(K, JSON.stringify(db));
-  const T = { roster_departments: 'departments', roster_shifts: 'shifts', roster_posts: 'posts', roster_staff: 'staff', roster_staff_departments: 'staff_departments', roster_signatories: 'signatories', roster_versions: 'versions', roster_org: 'org' };
+  const T = { roster_departments: 'departments', roster_shifts: 'shifts', roster_posts: 'posts', roster_staff: 'staff', roster_staff_departments: 'staff_departments', roster_signatories: 'signatories', roster_versions: 'versions', roster_org: 'org', roster_assignments: 'assignments' };
   const wait = v => new Promise(r => setTimeout(() => r(clone(v)), 60));
   const match = (r, m) => Object.entries(m).every(([k, v]) => r[k] === v);
   const admin = () => { if (!localStorage.getItem(UK)) throw new Error('Only roster admins can edit') };
@@ -608,6 +608,7 @@ function renderToolbar() {
     ib.title = A.doubles ? `${A.doubles} people on double duty` : '';
   } else ib.hidden = true;
   renderFocusBar();
+  renderSetupBar();
   renderSaveState();
 }
 
@@ -1390,6 +1391,7 @@ function renderSettings() {
     <div class="card dept-card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1"><h3>Add a department</h3><div class="sub">e.g. Radiology, Pharmacy. It gets its own roster.</div></div><button class="btn pri" data-add="d|">${ICON.plus}Add department</button></div></div>
     <div class="card dept-card"><h3>Import from Excel</h3><div class="sub" style="margin-bottom:10px">Load a roster tab from an Aurora_Roster .xlsx file (e.g. "Final Lab"). It becomes a <b>draft</b> you can check before publishing. Columns are matched to the posts above, left to right, with the last column as Day off.</div>
       <label class="drop" id="drop"><input type="file" accept=".xlsx" id="xlsIn" hidden>Drop an .xlsx file here or <b>click to choose</b></label></div>
+    ${splitMissing() ? `<div class="card dept-card"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1"><h3>Male &amp; Female collection rosters</h3><div class="sub">Adds two tabs, Male Collection and Female Collection, with the 01 Dec 2026 rosters. The combined Sample Collection roster is not changed.</div></div><button class="btn pri" onclick="setupSplitRosters(this)">${ICON.plus}Add them now</button></div></div>` : ''}
     ${DEMO ? '<div class="card dept-card"><h3>Demo data</h3><button class="btn dan" onclick="API.reset();location.reload()">Reset demo data</button></div>' : ''}`;
   const drop = $('drop'), fin = $('xlsIn');
   fin.onchange = () => fin.files[0] && importXlsx(fin.files[0]);
@@ -1655,6 +1657,58 @@ async function authChanged(fromLogin) {
   if (S.tab === 'settings' && !S.admin) showTab('roster'); else showTab(S.tab);
 }
 
+
+/* ====================================================================== one-click setup: Male + Female collection rosters */
+const SPLIT_IDS = ['8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', '96041da6-c860-579a-a476-4f8d4b8df79d'];
+const splitMissing = () => !!S.meta && !SPLIT_IDS.every(id => S.meta.departments.some(d => d.id === id))
+  && !['male collection', 'female collection'].every(n => S.meta.departments.some(d => d.name.toLowerCase() === n));
+const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src + '?v=' + Date.now(); s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s) });
+function renderSetupBar() {
+  const el = $('setupBar'); if (!el) return;
+  let dismissed = false; try { dismissed = localStorage.getItem('roster_split_dismiss') === '1' } catch (e) { }
+  const show = S.admin && splitMissing() && !dismissed;
+  el.hidden = !show;
+  if (show && !el.innerHTML) el.innerHTML = `<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a5 5 0 0 0-4-4.9"/></svg>
+    <div><b>Separate Male and Female collection rosters are ready to add.</b> <span>Two new tabs with the 01 Dec 2026 rosters. The combined Sample Collection roster stays as it is.</span></div>
+    <button class="btn pri sm" data-split-add>Add them now</button><button class="btn sm ghost" data-split-later>Not now</button>`;
+}
+$('setupBar').addEventListener('click', e => {
+  if (e.target.closest('[data-split-add]')) setupSplitRosters(e.target.closest('[data-split-add]'));
+  if (e.target.closest('[data-split-later]')) { try { localStorage.setItem('roster_split_dismiss', '1') } catch (x) { } renderSetupBar(); fitPaper(); toast('You can add them later from Settings') }
+});
+async function setupSplitRosters(btn) {
+  if (!S.admin) return toast('Sign in as admin first', { err: true });
+  const label = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Adding…' }
+  try {
+    if (!window.ROSTER_SPLIT_DATA) await loadScript('roster-split-data.js');
+    const D = window.ROSTER_SPLIT_DATA, missing = new Set();
+    const who = n => { const s = S.meta.staff.find(x => x.display_name.toLowerCase() === n.toLowerCase()); if (!s) missing.add(n); return s };
+    await API.upsert('roster_departments', D.departments);
+    const lab = S.meta.departments.find(d => d.name === 'Laboratory' && d.sort === 1);
+    if (lab) await API.upsert('roster_departments', { ...lab, sort: 3 });
+    await API.upsert('roster_shifts', D.shifts);
+    await API.upsert('roster_posts', D.posts);
+    const mem = D.members.map(m => { const s = who(m.name); return s && { staff_id: s.id, department_id: m.department_id } }).filter(Boolean);
+    if (mem.length) await API.upsert('roster_staff_departments', mem, 'staff_id,department_id');
+    for (const v of D.versions) {
+      if (!S.versions.some(x => x.id === v.id)) await API.upsert('roster_versions', { id: v.id, department_id: v.department_id, effective_from: v.effective_from, status: 'published', note: v.note, published_at: v.published_at });
+      const cur = await API.version(v.id);
+      if (!cur.assignments.length) {
+        const rows = D.assignments.filter(a => a.version_id === v.id).map(a => { const s = who(a.name); return s && { id: uuid(), version_id: v.id, weekday: a.weekday, post_id: a.post_id, staff_id: s.id, timing_note: null, sort: a.sort } }).filter(Boolean);
+        if (rows.length) await API.upsert('roster_assignments', rows);
+      }
+    }
+    S.versions = await API.versions(); S.cache = {};
+    await reloadMeta();
+    renderSetupBar();
+    await selectDept(D.departments[0].id); showTab('roster');
+    toast(`Male and Female collection rosters added${missing.size ? ` · not found in Staff: ${[...missing].join(', ')}` : ''}`, { ms: 6000 });
+  } catch (e) {
+    toast('Could not add the rosters: ' + errMsg(e), { err: true, ms: 7000 });
+    if (btn) { btn.disabled = false; btn.textContent = label }
+  }
+}
+
 /* ====================================================================== init */
 async function init() {
   if (DEMO) {
@@ -1687,5 +1741,5 @@ async function init() {
   }, 60000);
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
-window.startEdit = startEdit; window.setFind = setFind; window.saveNow = saveNow;
+window.setupSplitRosters = setupSplitRosters; window.startEdit = startEdit; window.setFind = setFind; window.saveNow = saveNow;
 init();
