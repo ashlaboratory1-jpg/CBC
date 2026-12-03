@@ -812,3 +812,53 @@ header.app .tabs button.act svg{color:var(--g)}
 #tab-settings .btn.sm.ic:hover{background:#f1f5f4;color:var(--t)}
 #tab-settings .btn.sm.ic.dan:hover{color:var(--err);background:#fff1f2}
 .ck-sec{flex:none}
+
+/* =====================================================================
+   Design pass: sentence-case labels, calmer accents, readable widths
+   ===================================================================== */
+/* labels: no shouting */
+.paper .grid .shn,.grid .shn{text-transform:none;letter-spacing:-.1px;font-size:13.5px;font-weight:800}
+.paper .grid thead th.day,.paper .grid thead th.offh,.paper .grid thead th.benchh{text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:800;color:#475569}
+.stile span,.scard footer .lbl,#person .peye,#dayInfo .dpn,.fs-h,.pop .lbl2,.paper .efl,#tab-settings .fld>span,.eyebrow{text-transform:none;letter-spacing:0}
+.stile span{font-size:12.5px;font-weight:700}
+.scard footer .lbl,#person .peye{font-size:11.5px;font-weight:700}
+#tab-settings .fld>span{font-size:12px;font-weight:700}
+.paper .efl{font-size:12px;font-weight:700}
+.eyebrow{font-size:12px;font-weight:700}
+#dayInfo .dpn{font-size:11px;font-weight:700}
+#person .dchip,#dayInfo .dbig{text-transform:none;letter-spacing:0}
+
+/* calmer accents: neutral tiles unless something needs attention */
+.stile.ok{background:#fff;border-color:var(--line)}.stile.ok b{color:#047857}
+.stile.extra{background:#fff;border-color:var(--line)}
+.st.extra{background:#eef2ff;color:#4338ca}
+
+/* readable page widths for Summary / Staff / Settings */
+#tab-summary,#tab-staff,#tab-settings{max-width:1480px;margin:0 auto}
+.srow{grid-template-columns:240px 190px minmax(220px,1fr) 80px 110px}
+
+/* staff cards without placeholders */
+.adddet{align-self:flex-start;font-size:12px;font-weight:700;color:var(--gd);padding:4px 10px;border-radius:8px;border:1px dashed #a7f3d0;background:#f6fdf9}
+.adddet:hover{background:#ecfdf5}
+
+/* settings: inputs sized to their content */
+#tab-settings .dept-card .row{display:grid!important;grid-template-columns:minmax(0,320px) minmax(0,520px) auto auto auto;align-items:end}
+#tab-settings .shift-row .w-name,#tab-settings .post-row .w-name{flex:0 1 380px}
+#tab-settings .shift-row .w-time{width:160px}
+#tab-settings .post-row{gap:10px}
+
+/* view bar: time only on repeated shift names */
+.focusbar .fseg button small.dup{display:inline;font-size:11px;font-weight:600;color:#94a3b8}
+.focusbar .fseg button.act small.dup{color:#475569}
+
+/* combined (read-only) note */
+.combnote{font-size:12px;color:#64748b;white-space:nowrap}
+.combnote button{font-weight:800;color:var(--gd);padding:1px 4px;border-radius:6px}
+.combnote button:hover{background:#ecfdf5}
+
+/* edit-mode checks list: same wording as the popup */
+.issues .iss{flex-direction:row;align-items:flex-start}
+.issues .iss .it{display:block;font-size:12.5px}
+.issues .iss .id{display:block;font-size:11.5px;color:#64748b;line-height:1.45;margin-top:1px}
+.issues .iss .ck-shift{font-size:10px;padding:0 5px}
+#issCount .badge{cursor:pointer;border:0}

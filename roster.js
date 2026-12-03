@@ -185,10 +185,11 @@ function index() {
   M.dept = new Map(m.departments.map(d => [d.id, d]));
   M.staffDepts = new Map();
   for (const x of m.staffDepts) { if (!M.staffDepts.has(x.staff_id)) M.staffDepts.set(x.staff_id, new Set()); M.staffDepts.get(x.staff_id).add(x.department_id) }
+  computeCombined();
 }
 const dept = () => M.dept.get(S.deptId);
 const shiftsOf = deptId => S.meta.shifts.filter(s => s.department_id === deptId).sort(by('sort'));
-const postsOf = shiftId => S.meta.posts.filter(p => p.shift_id === shiftId).sort(by('sort'));
+const postsOf = shiftId => S.meta.posts.filter(p => p.shift_id === shiftId && !(M.hiddenPost && M.hiddenPost.has(p.id))).sort(by('sort'));
 const columns = deptId => shiftsOf(deptId).flatMap(s => postsOf(s.id).map(p => ({ post: p, shift: s })));
 const staffName = id => (M.staff.get(id) || { display_name: '(removed)' }).display_name;
 const deptsOfStaff = id => M.staffDepts.get(id) || new Set();
@@ -326,7 +327,7 @@ const CHEV = up => `<svg viewBox="0 0 24 24"><path d="${up ? 'M18 15l-6-6-6 6' :
 function renderPaperHead() {
   const d = dept(), v = curVer(), o = ORG();
   const s = verStatus(v);
-  const effEditable = S.admin && v;
+  const effEditable = S.admin && v && !isCombined(S.deptId);
   const tog = `<button class="ptog" data-tog="head" title="${S.headOpen ? 'Hide' : 'Show'} the hospital header">${S.headOpen ? CHEV(true) + 'Hide header' : CHEV(false) + esc(o.name)}</button>`;
   $('paperHead').classList.toggle('collapsed', !S.headOpen);
   $('paperHead').innerHTML = `
@@ -372,7 +373,7 @@ function renderFocusBar() {
   const sh = d && curVer() ? shiftsOf(d.id).filter(s => postsOf(s.id).length) : [];
   el.hidden = sh.length < 2;
   el.innerHTML = `<span class="fl">View</span><button data-focus="" class="${S.focus ? '' : 'act'}" title="Whole week (0)"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 10v11M15 10v11"/></svg>Whole week</button>`
-    + sh.map((s, i) => `<button data-focus="${s.id}" class="${S.focus === s.id ? 'act' : ''}" style="--c:${esc(s.color || '#F1F5F9')}" title="Zoom into ${esc(s.name)} (${i + 1})"><i class="dot"></i>${esc(s.name)}${s.time_label ? `<small>${esc(s.time_label)}</small>` : ''}</button>`).join('');
+    + sh.map((s, i) => { const dup = sh.filter(x => x.name === s.name).length > 1; return `<button data-focus="${s.id}" class="${S.focus === s.id ? 'act' : ''}" style="--c:${esc(s.color || '#F1F5F9')}" title="Zoom into ${esc(s.name)}${s.time_label ? ' · ' + esc(s.time_label) : ''} (${i + 1})"><i class="dot"></i>${esc(s.name)}${dup && s.time_label ? `<small class="dup">${esc(s.time_label)}</small>` : ''}</button>` }).join('');
 }
 $('focusSeg').addEventListener('click', e => { const b = e.target.closest('[data-focus]'); if (b) setFocus(b.dataset.focus) });
 
@@ -463,9 +464,6 @@ function fitNow() {
 }
 addEventListener('resize', fitPaper);
 (() => { const p = $('paper'), sz = document.createElement('div'); sz.className = 'fitsize'; sz.id = 'fitsize'; p.parentNode.insertBefore(sz, p); sz.appendChild(p) })();
-function setZoom(v) { S.zoom = Math.max(.5, Math.min(2.5, Math.round(v * 100) / 100)); fitNow() }
-$('zoomCtl').addEventListener('click', e => { const b = e.target.closest('[data-z]'); if (!b) return; const z = S.zoom || 1; setZoom(b.dataset.z === '+' ? z * 1.15 : b.dataset.z === '-' ? z / 1.15 : 1) });
-$('fitbox').addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); setZoom((S.zoom || 1) * (e.deltaY < 0 ? 1.08 : 1 / 1.08)) }, { passive: false });
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitPaper);
 
 /* ---- inline editing of sheet texts (hospital, title, shifts, posts, signatories) ---- */
@@ -574,7 +572,7 @@ function renderPrintSheet() {
 }
 
 /* ====================================================================== command bar / side panel */
-const HINT = 'Double-click a cell to add · arrows + Enter, or type a name · drag to move · click a name for options · click any text to edit';
+const HINT = 'Double-click a cell to add people · drag to move · click any text to edit';
 function renderToolbar() {
   $('depts').innerHTML = S.meta.departments.map(d => `<button data-d="${d.id}" class="${d.id === S.deptId ? 'act' : ''}">${esc(d.name)}</button>`).join('');
   const vs = deptVersions(S.deptId);
@@ -586,7 +584,7 @@ function renderToolbar() {
   const s = verStatus(curVer());
   $('verBadge').innerHTML = s ? `<span class="badge ${s.c}">${s.t}</span>` : '';
   const draft = S.versions.find(v => v.department_id === S.deptId && v.status === 'draft');
-  $('editBtn').hidden = !S.admin || S.editing;
+  $('editBtn').hidden = !S.admin || S.editing || isCombined(S.deptId);
   $('editTxt').textContent = draft ? 'Continue editing' : 'Edit roster';
   $('cmdView').hidden = S.editing;
   $('editbar').hidden = !S.editing;
@@ -607,6 +605,7 @@ function renderToolbar() {
     ib.textContent = A.warnings ? `⚠ ${A.warnings} to check` : '✓ All good';
     ib.title = A.doubles ? `${A.doubles} people on double duty` : '';
   } else ib.hidden = true;
+  $('combNote').hidden = !isCombined(S.deptId);
   renderFocusBar();
   renderSetupBar();
   renderSaveState();
@@ -629,15 +628,17 @@ function renderSide() {
     (b.length ? `<div class="grp">Other departments</div>` + b.map(row).join('') : '');
   if (palSortable) palSortable.destroy();
   palSortable = Sortable.create($('pal'), { group: { name: 'r', pull: 'clone', put: false }, sort: false, draggable: '.pr', emptyInsertThreshold: 0, delay: 150, delayOnTouchOnly: true, ghostClass: 'ghost', animation: 120 });
-  const iss = A.list;
-  $('issCount').innerHTML = iss.length ? `<span class="badge ${iss.some(i => i.sev === 'err') ? 'err' : A.warnings ? 'warn' : 'info'}">${A.warnings} warning${A.warnings === 1 ? '' : 's'}${A.doubles ? ` · ${A.doubles} double` : ''}</span>` : '<span class="badge ok">All good</span>';
-  $('issues').innerHTML = iss.length ? iss.map((x, i) => `<button class="iss ${x.sev}" data-i="${i}"><span class="ic">${x.sev === 'err' ? '!' : x.sev === 'warn' ? '!' : '+'}</span><span>${x.html}</span></button>`).join('')
+  const R = checkReport(), ORDER = [['clash', 'err'], ['gap', 'warn'], ['over', 'warn'], ['nooff', 'warn'], ['short', 'warn'], ['inactive', 'warn'], ['extra', 'info']];
+  const items = ORDER.flatMap(([k, sev]) => R[k].map(x => ({ ...x, sev })));
+  const nw = items.filter(x => x.sev !== 'info').length, nx = R.extra.length;
+  $('issCount').innerHTML = items.length ? `<button class="badge ${R.clash.length ? 'err' : nw ? 'warn' : 'info'}" onclick="openChecks()" title="Open the full check">${nw ? nw + ' to fix' : ''}${nw && nx ? ' · ' : ''}${nx ? nx + ' extra' : ''}</button>` : '<span class="badge ok">All good</span>';
+  $('issues').innerHTML = items.length ? items.map(x => `<button class="iss ${x.sev}" ${x.key ? `data-ck-cell="${x.key}"` : `data-ck-staff="${x.staff}"`}><span class="ic">${x.sev === 'info' ? '+' : '!'}</span><span><span class="it">${x.html}</span><span class="id">${x.detail}</span></span></button>`).join('')
     : `<div class="ok-note">${ICON.check} Every post is covered and everyone has a balanced week.</div>`;
 }
 $('issues').addEventListener('click', e => {
-  const b = e.target.closest('.iss'); if (!b) return;
-  const it = A.list[+b.dataset.i];
-  if (it.key) flashCell(it.key); else if (it.staff) setFind(it.staff);
+  const c = e.target.closest('[data-ck-cell]'), st = e.target.closest('[data-ck-staff]');
+  if (c) { if (S.focus) setFocus(null); if (S.day != null) setDay(null); setTimeout(() => flashCell(c.dataset.ckCell), 60) }
+  else if (st) setFind(st.dataset.ckStaff);
 });
 $('palFind').addEventListener('input', () => renderSide());
 function flashCell(k) {
@@ -1085,6 +1086,7 @@ async function saveNow() {
 addEventListener('beforeunload', e => { if (S.editing && (S.dirty || S.saveState === 'saving')) { e.preventDefault(); e.returnValue = '' } });
 
 async function startEdit() {
+  if (isCombined(S.deptId)) return toast('Sample Collection is built from the Male and Female rosters. Edit one of those.', { ms: 5000 });
   if (!S.admin) return;
   let draft = S.versions.find(v => v.department_id === S.deptId && v.status === 'draft');
   if (!draft) {
@@ -1150,7 +1152,7 @@ async function selectVersion(id) {
   if (S.editing && S.dirty) await saveNow();
   S.verId = id; S.sel = null; S.undo = []; S.redo = []; S.swapMode = false; S.swapSel = null; S.dirty = false; S.saveState = 'saved';
   const v = curVer();
-  S.editing = !!(v && v.status === 'draft' && S.admin);
+  S.editing = !!(v && v.status === 'draft' && S.admin && !isCombined(S.deptId));
   if (v) { $('gridScroll').innerHTML = '<div class="sk"></div>'; S.data = clone(S.cache[id] || await API.version(id)); S.cache[id] = clone(S.data) }
   else S.data = { assignments: [], bench: [] };
   await refreshAnalysis();
@@ -1208,8 +1210,6 @@ addEventListener('keydown', e => {
   if (S.editing && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) $('swapBtn').click();
   if (e.key === '/' && S.tab === 'roster') { e.preventDefault(); $('find').focus() }
   if (S.day != null && !S.sel && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); return setDay((S.day + (e.key === 'ArrowRight' ? 1 : -1) + 7) % 7) }
-  if (S.tab === 'roster' && !e.ctrlKey && !e.metaKey && (e.key === '+' || e.key === '=')) setZoom((S.zoom || 1) * 1.15);
-  if (S.tab === 'roster' && !e.ctrlKey && !e.metaKey && e.key === '-') setZoom((S.zoom || 1) / 1.15);
   if (S.editing && !S.sel && /^Arrow/.test(e.key) && $('pop').hidden) { e.preventDefault(); moveSel(0, 0) }
   if (S.tab === 'roster' && /^[0-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { const sh = shiftsOf(S.deptId).filter(x => postsOf(x.id).length), n = +e.key; if (n === 0) setFocus(null); else if (sh[n - 1]) setFocus(sh[n - 1].id) }
 });
@@ -1219,7 +1219,7 @@ addEventListener('keydown', e => {
 /* Each person's week across the rosters in force (the one on screen for the current department).
    Views of the same roster (same printed title) are counted once. */
 async function weekData(prefer) {
-  const reps = groupReps(prefer || S.deptId), all = [], basis = [];
+  const reps = groupReps(prefer), all = [], basis = [];
   for (const d of S.meta.departments) {
     if (!reps.has(d.id)) continue;
     const v = d.id === S.deptId && curVer() ? curVer() : inForce(d.id);
@@ -1264,7 +1264,7 @@ async function renderSummary() {
   sel.innerHTML = '<option value="all">All departments</option>' + S.meta.departments.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('');
   sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'all';
   $('sumSortSel').value = sumSort;
-  const { W, basis } = await weekData(sel.value !== 'all' ? sel.value : S.deptId);
+  const { W, basis } = await weekData(sel.value !== 'all' ? sel.value : null);
   const ids = new Set(sel.value === 'all' ? S.meta.departments.map(d => d.id) : [sel.value]);
   $('sumBasis').innerHTML = basis.filter(b => sel.value === 'all' || ids.has(b.d.id) || sameRoster(b.d, M.dept.get(sel.value))).map(b => `${esc(b.d.name)} · ${b.v.status === 'draft' ? 'draft' : 'from'} ${fmtDate(b.v.effective_from)}`).join('  ·  ') || 'No published rosters';
   let rows = [...W.values()].filter(w => [...deptsOfStaff(w.s.id)].some(x => ids.has(x)) || [...w.depts].some(x => ids.has(x)));
@@ -1276,12 +1276,12 @@ async function renderSummary() {
   const scale = Math.max(8, ...rows.map(w => Math.max(w.duty, w.target)));
   const tile = (lbl, val, sub, cls = '') => `<div class="stile ${cls}"><span>${lbl}</span><b>${val}</b><small>${sub}</small></div>`;
   $('sumBody').innerHTML = `<div class="stiles">
-      ${tile('People rostered', act.length, `${rows.length} staff in view`)}
-      ${tile('Duties this week', T.duties, `${(T.duties / Math.max(1, act.length)).toFixed(1)} per person`)}
+      ${tile('People rostered', act.length, `${T.duties} duties · ${(T.duties / Math.max(1, act.length)).toFixed(1)} each`)}
       ${tile('On target', T.on, `${Math.round(T.on / Math.max(1, act.length) * 100)}% of people`, 'ok')}
       ${tile('Extra duty', T.extra.length, T.extra.length ? `+${T.extra.reduce((t, w) => t + w.diff, 0)} duties in total` : 'nobody over target', T.extra.length ? 'extra' : '')}
       ${tile('Below target', T.short.length, T.short.length ? `${T.short.reduce((t, w) => t + w.diff, 0)} duties in total` : 'nobody under target', T.short.length ? 'short' : '')}
-      ${tile('Clashes · no day off', `${T.clash} · ${T.nooff}`, 'duty on a day off · works 7 days', T.clash || T.nooff ? 'clash' : '')}
+      ${tile('Clashes', T.clash, T.clash ? 'on duty on a day off' : 'no clashes', T.clash ? 'clash' : '')}
+      ${tile('No day off', T.nooff, T.nooff ? 'working all 7 days' : 'everyone gets a day off', T.nooff ? 'short' : '')}
     </div>
     <div class="slegend"><span><i class="k-m"></i>Morning</span><span><i class="k-e"></i>Evening</span><span><i class="k-n"></i>Night</span><span><i class="k-o"></i>Other</span><span><i class="lg-off"></i>Day off</span><span><i class="lg-tgt"></i>Target</span></div>
     <div class="slist">${rows.length ? rows.map(w => {
@@ -1309,6 +1309,16 @@ const SI = {
   clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
 };
+function staffDetails(s) {
+  const f = [
+    s.mobile && `<div>${SI.phone}<dd><a href="tel:${esc(s.mobile.replace(/[^\d+]/g, ''))}">${esc(s.mobile)}</a></dd></div>`,
+    s.emp_id && `<div>${SI.id}<dd>Emp ID ${esc(s.emp_id)}</dd></div>`,
+    s.joining_date && `<div>${SI.cal}<dd>Joined ${fmtDate(s.joining_date)}</dd></div>`,
+    s.default_timing && `<div>${SI.clock}<dd>${esc(s.default_timing)}</dd></div>`,
+  ].filter(Boolean);
+  if (f.length) return `<dl>${f.join('')}</dl>`;
+  return S.admin ? `<button class="adddet" data-edit="${s.id}">+ Add mobile, Emp ID, joining date</button>` : '';
+}
 let staffSeq = 0;
 async function renderStaff() {
   const seq = ++staffSeq;
@@ -1327,15 +1337,10 @@ async function renderStaff() {
   $('staffGrid').innerHTML = list.length ? list.map(s => {
     const w = W.get(s.id);
     return `<article class="scard${s.active ? '' : ' inact'}">
-      <header>${avatar(s.id, s.display_name)}<div class="sn"><b>${esc(s.display_name)}</b><small>${esc(s.full_name || (s.active ? 'Active' : 'Inactive'))}</small></div>
+      <header>${avatar(s.id, s.display_name)}<div class="sn"><b>${esc(s.display_name)}</b>${s.full_name && s.full_name !== s.display_name ? `<small>${esc(s.full_name)}</small>` : ''}</div>
         ${s.blood_group ? `<span class="blood" title="Blood group">${esc(s.blood_group)}</span>` : ''}${S.admin ? `<button class="btn ic sm" data-edit="${s.id}" title="Edit">${SI.edit}</button>` : ''}</header>
       <div class="sdepts">${[...deptsOfStaff(s.id)].map(x => `<span>${esc(M.dept.get(x)?.name || '')}</span>`).join('') || '<span class="nil">No department</span>'}${s.active ? '' : '<span class="tag inact">inactive</span>'}</div>
-      <dl>
-        <div>${SI.phone}<dd>${tel(s.mobile)}</dd></div>
-        <div>${SI.id}<dd>${s.emp_id ? 'Emp ID ' + esc(s.emp_id) : '<span class="nil">No Emp ID</span>'}</dd></div>
-        <div>${SI.cal}<dd>${s.joining_date ? 'Joined ' + fmtDate(s.joining_date) : '<span class="nil">Joining date not set</span>'}</dd></div>
-        <div>${SI.clock}<dd>${s.default_timing ? esc(s.default_timing) : '<span class="nil">Usual shift hours</span>'}</dd></div>
-      </dl>
+      ${staffDetails(s)}
       <footer><span class="lbl">This week</span>${w ? weekStrip(w) : ''}<span class="snum"><b>${w ? w.duty : 0}</b>/${s.duty_target ?? 6}</span></footer>
     </article>`;
   }).join('') : '<div class="empty">No staff match.</div>';
@@ -1679,7 +1684,7 @@ function renderAuth() {
   const o = $('outBtn'); if (o) o.onclick = async () => { if (S.editing && S.dirty) await saveNow(); await API.signOut(); await authChanged() };
   const i = $('inBtn'); if (i) i.onclick = login;
   document.querySelectorAll('[data-admin]').forEach(el => el.hidden = !S.admin);
-  $('editBtn').hidden = !S.admin || S.editing;
+  $('editBtn').hidden = !S.admin || S.editing || isCombined(S.deptId);
 }
 async function login() {
   const r = await modal(`<div class="mh"><div><div class="eyebrow">Roster admin</div><h2>Sign in to edit</h2></div><button class="btn ic" data-x>${ICON.x}</button></div>
@@ -1784,6 +1789,12 @@ async function addDefaultSigs(deptId) {
 }
 async function applyDataFixes() {
   if (!S.admin || applyDataFixes.busy) return;
+  try {
+    if (await moveHistopathology()) {
+      S.versions = await API.versions(); S.cache = {}; await reloadMeta(); await selectDept(S.deptId);
+      toast('Updated: Histopathology (Evening 2 pm – 10 pm) is now part of the Male collection roster', { ms: 6000 });
+    }
+  } catch (e) { console.warn('Histopathology update skipped:', errMsg(e)) }
   let done = false; try { done = localStorage.getItem('roster_fix_v1') === '1' } catch (e) { }
   if (done) return;
   applyDataFixes.busy = true;
@@ -1889,6 +1900,100 @@ function openChecks() {
   });
 }
 
+
+/* ====================================================================== combined view */
+/* Sample Collection is not stored separately any more: it is built on the fly from the Male and Female
+   collection rosters (the source of truth), so the three can never disagree. It is read-only; edit Male or
+   Female. Posts are matched by shift name + time + post name. Combined posts with no Male/Female
+   counterpart are hidden. */
+const COMBINED_ID = '0212f835-a851-546b-b33a-764eb924fa08', COMBINED_VER = 'combined-view';
+const combinedOn = () => !!(M.dept && M.dept.has(COMBINED_ID) && SPLIT_IDS.every(id => M.dept.has(id)));
+const isCombined = id => id === COMBINED_ID && combinedOn();
+const pkey = p => { const sh = M.shift.get(p.shift_id); const n = x => String(x || '').toLowerCase().replace(/[\s–—-]+/g, ''); return sh ? `${n(sh.name)}|${n(sh.time_label)}|${n(p.name)}` : '' };
+function computeCombined() {
+  M.cmap = new Map(); M.hiddenPost = new Set();
+  if (!combinedOn()) return;
+  const inDept = d => S.meta.posts.filter(p => { const sh = M.shift.get(p.shift_id); return sh && sh.department_id === d });
+  const target = new Map(inDept(COMBINED_ID).map(p => [pkey(p), p.id]));
+  const used = new Set();
+  SPLIT_IDS.forEach(d => inDept(d).forEach(p => { const c = target.get(pkey(p)); if (c) { M.cmap.set(p.id, c); used.add(c) } }));
+  inDept(COMBINED_ID).forEach(p => { if (!used.has(p.id)) M.hiddenPost.add(p.id) });
+}
+const inForceOf = (list, deptId) => {
+  const pub = list.filter(v => v.department_id === deptId && v.status === 'published'), t = todayIso();
+  return pub.filter(v => v.effective_from <= t).sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0]
+    || pub.sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] || null;
+};
+function combineVersions(vs) {
+  if (!combinedOn()) return vs;
+  const parts = SPLIT_IDS.map(id => inForceOf(vs, id)).filter(Boolean);
+  const out = vs.filter(v => v.department_id !== COMBINED_ID);
+  if (parts.length) out.push({
+    id: COMBINED_VER, department_id: COMBINED_ID, status: 'published', _parts: parts.map(v => v.id),
+    effective_from: parts.map(v => v.effective_from).sort().pop(),
+    published_at: parts.map(v => v.published_at || '').sort().pop() || null,
+    note: 'Combined automatically from the Male and Female collection rosters',
+  });
+  return out;
+}
+async function combinedData(rawVersion) {
+  const v = S.versions.find(x => x.id === COMBINED_VER); if (!v) return { assignments: [], bench: [] };
+  const seen = new Set(), assignments = [], bench = [];
+  for (const id of v._parts) {
+    const d = await rawVersion(id);
+    d.assignments.forEach(a => {
+      const post = a.post_id ? M.cmap.get(a.post_id) : null;
+      if (a.post_id && !post) return;
+      const k = a.weekday + '|' + (post || 'off') + '|' + a.staff_id; if (seen.has(k)) return; seen.add(k);
+      assignments.push({ ...a, post_id: post });
+    });
+    d.bench.forEach(b => { if (!bench.some(x => x.weekday === b.weekday && x.staff_id === b.staff_id)) bench.push({ ...b }) });
+  }
+  // keep each cell's order stable: Male first, then Female
+  const groups = {}; assignments.forEach(a => { const k = a.weekday + '|' + (a.post_id || 'off'); (groups[k] = groups[k] || []).push(a) });
+  Object.values(groups).forEach(g => g.forEach((a, i) => a.sort = i));
+  return { assignments, bench };
+}
+function wrapCombined(api) {
+  const rawVersions = api.versions.bind(api), rawVersion = api.version.bind(api);
+  api.rawVersions = rawVersions; api.rawVersion = rawVersion;
+  api.versions = async () => combineVersions(await rawVersions());
+  api.version = id => id === COMBINED_VER ? combinedData(rawVersion) : rawVersion(id);
+}
+
+/* One-time update for databases set up earlier: the Histopathology duty (Evening 2 pm – 10 pm) moves
+   into the Male collection roster, copied from what the combined roster had. */
+async function moveHistopathology() {
+  let done = false; try { done = localStorage.getItem('roster_fix_v2') === '1' } catch (e) { }
+  if (done || !S.admin || !SPLIT_IDS.every(id => M.dept.has(id))) return false;
+  if (!window.ROSTER_SPLIT_DATA) await loadScript('roster-split-data.js');
+  const D = window.ROSTER_SPLIT_DATA, MALE = SPLIT_IDS[0];
+  const sh = D.shifts.find(s => s.department_id === MALE && s.time_label === '2 pm – 10 pm'), po = sh && D.posts.find(p => p.shift_id === sh.id);
+  if (!sh || !po) return false;
+  let changed = false;
+  if (!M.shift.has(sh.id)) { await API.upsert('roster_shifts', sh); changed = true }
+  if (!M.post.has(po.id)) { await API.upsert('roster_posts', po); changed = true }
+  const raw = await API.rawVersions();
+  const vm = inForceOf(raw, MALE), vc = inForceOf(raw, COMBINED_ID);
+  if (vm) {
+    const male = await API.rawVersion(vm.id);
+    if (!male.assignments.some(a => a.post_id === po.id)) {
+      const comb = vc ? await API.rawVersion(vc.id) : { assignments: [] };
+      let rows = comb.assignments.filter(a => a.post_id === HISTO_POST).map(a => ({ weekday: a.weekday, staff_id: a.staff_id, sort: a.sort }));
+      if (!rows.length) rows = D.assignments.filter(a => a.post_id === po.id).map(a => ({ weekday: a.weekday, staff_id: (S.meta.staff.find(s => s.display_name.toLowerCase() === a.name.toLowerCase()) || {}).id, sort: a.sort })).filter(a => a.staff_id);
+      const who = new Set(rows.map(a => a.staff_id));
+      const offs = comb.assignments.filter(a => !a.post_id && who.has(a.staff_id) && !male.assignments.some(m => m.weekday === a.weekday && m.staff_id === a.staff_id));
+      const ins = rows.map(a => ({ id: uuid(), version_id: vm.id, weekday: a.weekday, post_id: po.id, staff_id: a.staff_id, timing_note: null, sort: a.sort || 0 }))
+        .concat(offs.map(a => ({ id: uuid(), version_id: vm.id, weekday: a.weekday, post_id: null, staff_id: a.staff_id, timing_note: null, sort: 99 })));
+      if (ins.length) { await API.upsert('roster_assignments', ins); changed = true }
+      const mem = [...who].filter(id => !deptsOfStaff(id).has(MALE)).map(id => ({ staff_id: id, department_id: MALE }));
+      if (mem.length) await API.upsert('roster_staff_departments', mem, 'staff_id,department_id');
+    }
+  }
+  try { localStorage.setItem('roster_fix_v2', '1') } catch (e) { }
+  return changed;
+}
+
 /* ====================================================================== init */
 async function init() {
   if (DEMO) {
@@ -1897,6 +2002,7 @@ async function init() {
     await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'roster-demo.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s) });
     API = demoApi(); window.API = API;
   }
+  wrapCombined(API);
   try {
     S.meta = await API.meta(); index();
     S.user = await API.user(); S.admin = S.user ? !!(await API.isAdmin()) : false;
@@ -1924,3 +2030,4 @@ async function init() {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 window.setupSplitRosters = setupSplitRosters; window.startEdit = startEdit; window.setFind = setFind; window.saveNow = saveNow;
 init();
+$('combNote').addEventListener('click', e => { const b = e.target.closest('[data-cd]'); if (b) selectDept(SPLIT_IDS[b.dataset.cd === 'male' ? 0 : 1]) });
