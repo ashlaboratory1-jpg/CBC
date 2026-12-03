@@ -495,3 +495,70 @@ header.app .tabs button.act{border-color:transparent;box-shadow:0 1px 3px #0f1f1
 .effb .efc{font-style:normal;font-size:10.5px;font-weight:800;color:#fff;background:var(--g);padding:2px 7px;border-radius:6px;margin-left:2px}
 .effb:hover{background:#dcfce7;border-color:var(--g2)}
 .effv{font-size:13px}
+
+/* ---------- person strip (above the roster, never covering it) ---------- */
+#person{position:static;transform:none;left:auto;bottom:auto;width:auto;z-index:auto;box-shadow:0 1px 2px #0000000a,0 10px 28px -20px #0f1f1a40;
+  display:flex;align-items:stretch;gap:14px;margin:0 0 10px;padding:10px 12px;background:#fff;border:1px solid var(--line);border-radius:16px;animation:fadein .2s ease}
+#person .pwho{display:flex;align-items:center;gap:10px;flex:none;padding-right:14px;border-right:1px solid var(--line)}
+#person .pwho .av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:14px;font-weight:800;background:hsl(var(--h) 70% 90%);color:hsl(var(--h) 55% 28%)}
+#person .pwho>div{display:flex;flex-direction:column;gap:2px}
+#person .peye{font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--m)}
+#person .pwho b{font-size:16px;font-weight:800;letter-spacing:-.2px}
+#person .pstat{font-size:11px;font-weight:800;padding:2px 8px;border-radius:99px;background:#d1fae5;color:#065f46;width:max-content}
+#person .pstat.warn{background:#fef3c7;color:#92400e}#person .pstat.err{background:#ffe4e6;color:#9f1239}#person .pstat.info{background:#e0f2fe;color:#075985}
+#person .pweek{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;flex:1;min-width:0}
+#person .pday{display:flex;flex-direction:column;gap:5px;padding:7px;border-radius:12px;background:#f8faf9;border:1px solid #eef2f1;min-width:0}
+#person .pday.today{background:#ecfdf5;border-color:#a7f3d0}
+#person .pday.rest{background:#fafafa}
+#person .dchip{display:inline-flex;align-items:center;gap:6px;width:max-content;padding:2px 8px;border-radius:7px;background:#0f172a;color:#fff;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+#person .pday.today .dchip{background:#047857}
+#person .dchip i{font-style:normal;font-size:9px;font-weight:800;padding:1px 5px;border-radius:5px;background:#ffffff33}
+#person .pduty{display:flex;flex-direction:column;gap:3px;min-width:0}
+#person .pchips{display:flex;flex-wrap:wrap;gap:4px}
+#person .pchip{display:inline-block;padding:2px 8px;border-radius:7px;font-size:11.5px;font-weight:800;color:#fff;white-space:nowrap;width:max-content;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#person .tchip{display:inline-block;padding:2px 7px;border-radius:7px;font-size:11px;font-weight:700;white-space:nowrap}
+#person .k-m{--k:#059669;--kt:#d1fae5;--kd:#065f46}
+#person .k-e{--k:#d97706;--kt:#fef3c7;--kd:#92400e}
+#person .k-n{--k:#7c3aed;--kt:#ede9fe;--kd:#5b21b6}
+#person .k-o{--k:#0369a1;--kt:#e0f2fe;--kd:#075985}
+#person .pchip.k-m,#person .pchip.k-e,#person .pchip.k-n,#person .pchip.k-o{background:var(--k)}
+#person .tchip{background:var(--kt);color:var(--kd)}
+#person .pchip.k-off{background:#e2e8f0;color:#334155}
+#person .pchip.k-bench{background:#fb923c}
+#person .pchip.k-warn{background:#fee2e2;color:#b91c1c}
+#person .ppost{font-size:11px;color:#475569;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#person .pnone{font-size:11px;color:#94a3b8}
+#person .px{align-self:flex-start;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:var(--m);flex:none}
+#person .px:hover{background:#f1f5f4;color:var(--t)}
+
+/* ---------- calmer, colour-separated roster grid ---------- */
+.paper .grid th,.paper .grid td{border-left:0;border-bottom:1px solid #0f172a0d}
+.paper .grid td+td,.paper .grid th+td,.paper .grid th+th{border-left:1px solid #ffffffb3}
+.paper .grid .sg{border-left:5px solid #fff!important}
+.paper .grid td.cell{background:color-mix(in srgb,var(--c,#f8fafc) 30%,#fff)}
+.paper .grid td.cell.offc{--c:#e2e8f0;background:#f8fafc}
+.paper .grid td.cell.benchc{--c:#fed7aa;background:#fff7ed}
+.paper .grid thead th.sh{background:var(--c);border-top:0;box-shadow:inset 0 4px 0 color-mix(in srgb,var(--c),#0f172a 25%)}
+.paper .grid thead th.sht{background:var(--c)}
+.paper .grid thead th.po{background:color-mix(in srgb,var(--c) 70%,#fff);border-bottom:2px solid color-mix(in srgb,var(--c),#0f172a 18%)}
+.paper .grid thead th.offh{background:#f1f5f9}
+/* name chips: flat, tinted with their shift colour, no avatar circles */
+.paper .grid .chip{background:var(--c,#fff);border:1px solid color-mix(in srgb,var(--c,#e2e8f0),#0f172a 14%);box-shadow:none;padding:3px 9px;border-radius:8px;color:#0f172a}
+.paper .grid .chip .av{display:none}
+.paper .grid .chip .tx b{font-weight:650}
+.paper .grid .chip small{color:color-mix(in srgb,var(--c,#64748b),#0f172a 60%)}
+.paper .grid td.offc .chip{background:#fff;border-color:#e2e8f0;color:#475569}
+.paper .grid td.benchc .chip{background:#ffedd5;border-color:#fdba74;color:#9a3412}
+.paper .grid .chip:hover{transform:none;box-shadow:0 2px 8px -3px #0f172a33;border-color:color-mix(in srgb,var(--c,#e2e8f0),#0f172a 30%)}
+.paper .grid .chip.hl{background:#047857;border-color:#065f46;color:#fff;box-shadow:0 0 0 3px #10b98140}
+.paper .grid .chip.hl small{color:#d1fae5}
+.paper .grid .chip.dim{opacity:.22;filter:grayscale(.6)}
+.paper .grid .chip .lk{display:none}
+.paper .editing .grid .chip .lk,.editing .paper .grid .chip .lk{display:grid}
+/* rows: today and hover overlays keep the shift tints visible */
+.paper .grid tbody tr:hover td,.paper .grid tbody tr:hover th.day{background-image:linear-gradient(#0f172a08,#0f172a08)}
+.paper .grid tbody tr.today td{background-image:linear-gradient(#10b98114,#10b98114)}
+.paper .grid tbody tr.today td.cell:not(.offc):not(.benchc){background-color:color-mix(in srgb,var(--c,#f8fafc) 30%,#fff)}
+.paper .grid th.day{background:#fff;border-right:1px solid #e8edeb}
+.paper .grid tbody th.day .dn{font-size:13.5px}
+.paper .grid .cell .nil{display:none}

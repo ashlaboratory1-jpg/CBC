@@ -648,21 +648,41 @@ function setFind(id) {
   S.find = id || null; $('find').value = id ? staffName(id) : ''; $('findClear').hidden = !id; $('findKbd').hidden = !!id;
   renderGrid(); renderPerson();
 }
+/* Person strip above the roster: a day chip, then one bold duty chip per shift (coloured by shift type),
+   its time chip and the post(s). Never covers the grid. */
 function renderPerson() {
   const el = $('person'), id = S.find;
-  if (!id || !A) { el.hidden = true; return }
-  const s = M.staff.get(id), p = A.people.get(id); if (!s) { el.hidden = true; return }
+  const wasHidden = el.hidden;
+  if (!id || !A || !M.staff.get(id)) { el.hidden = true; el.innerHTML = ''; if (!wasHidden) fitPaper(); return }
+  const s = M.staff.get(id), p = A.people.get(id), tw = todayWd();
   let days = '';
   for (let wd = 0; wd < 7; wd++) {
     const mine = S.data.assignments.filter(a => a.weekday === wd && a.staff_id === id);
     const bn = S.data.bench.find(b => b.weekday === wd && b.staff_id === id);
-    const duty = mine.filter(a => a.post_id).map(a => { const po = M.post.get(a.post_id), sh = po && M.shift.get(po.shift_id); return sh ? `${esc(sh.name)}${sh.time_label ? ' <span class="mini">' + esc(sh.time_label) + '</span>' : ''}<br><span class="mini">${esc(po.name)}${a.timing_note ? ' · ' + esc(a.timing_note) : ''}</span>` : '' });
+    const byShift = new Map();
+    mine.filter(a => a.post_id).forEach(a => {
+      const po = M.post.get(a.post_id), sh = po && M.shift.get(po.shift_id); if (!sh) return;
+      if (!byShift.has(sh.id)) byShift.set(sh.id, { sh, posts: [], notes: [] });
+      const g = byShift.get(sh.id); g.posts.push(po.name); if (a.timing_note) g.notes.push(a.timing_note);
+    });
+    const duties = [...byShift.values()].sort((a, b) => a.sh.sort - b.sh.sort).map(g => {
+      const k = { M: 'm', E: 'e', N: 'n', O: 'o' }[cat(g.sh)];
+      const time = g.notes[0] || g.sh.time_label || '';
+      return `<div class="pduty"><div class="pchips"><span class="pchip k-${k}">${esc(g.sh.name)}</span>${time ? `<span class="tchip k-${k}">${esc(time)}</span>` : ''}</div><div class="ppost" title="${esc(g.posts.join(' + '))}">${esc(g.posts.join(' + '))}</div></div>`;
+    }).join('');
     const off = mine.some(a => !a.post_id);
-    days += `<div class="d ${bn ? 'bn' : off && !duty.length ? 'off' : ''}"><b>${DAYS[wd]}</b>${duty.join('<hr style="border:0;border-top:1px dashed #e5e7eb;margin:3px 0">') || (bn ? 'Benched' + (bn.reason ? ' · ' + esc(bn.reason) : '') : off ? 'Day off' : '<span class="mini">—</span>')}</div>`;
+    const body = duties
+      + (bn ? `<span class="pchip k-bench">Benched${bn.reason ? ' · ' + esc(bn.reason) : ''}</span>` : '')
+      + (off && !duties ? '<span class="pchip k-off">Day off</span>' : off ? '<span class="pchip k-warn" title="Also marked as day off">Also day off</span>' : '')
+      + (!duties && !bn && !off ? '<span class="pnone">Not rostered</span>' : '');
+    days += `<div class="pday${wd === tw ? ' today' : ''}${!duties ? ' rest' : ''}"><span class="dchip">${DAYS[wd]}${wd === tw ? '<i>Today</i>' : ''}</span>${body}</div>`;
   }
-  const st = p ? `<span class="badge ${p.state === 'ok' ? 'ok' : p.state}">${p.duties}/${p.target} duties${p.double ? ` · +${p.double} double` : ''} · ${p.off.size} off</span>` : '';
-  el.innerHTML = `<div><div class="eyebrow">This week</div><h3>${esc(s.display_name)}</h3>${st}</div><div class="wk">${days}</div><button class="btn sm" onclick="setFind(null)">Clear</button>`;
+  const st = p ? `<span class="pstat ${p.state === 'ok' ? 'ok' : p.state}">${p.duties}/${p.target} duties${p.double ? ` · +${p.double} double` : ''} · ${p.off.size} off</span>` : '';
+  el.innerHTML = `<div class="pwho">${avatar(s.id, s.display_name)}<div><span class="peye">This week</span><b>${esc(s.display_name)}</b>${st}</div></div>
+    <div class="pweek">${days}</div>
+    <button class="px" onclick="setFind(null)" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>`;
   el.hidden = false;
+  if (wasHidden) fitPaper();
 }
 /* ---- Find a person: search box with instant, ranked suggestions ---- */
 const FIND = { items: [], kb: 0 };
