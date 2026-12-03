@@ -716,7 +716,7 @@ function renderPerson() {
     const duties = [...byShift.values()].sort((a, b) => a.sh.sort - b.sh.sort).map(g => {
       const k = { M: 'm', E: 'e', N: 'n', O: 'o' }[cat(g.sh)];
       const time = g.notes[0] || g.sh.time_label || '';
-      return `<div class="pduty"><div class="pchips"><span class="pchip k-${k}">${esc(g.sh.name)}</span>${time ? `<span class="tchip k-${k}">${esc(time)}</span>` : ''}</div><div class="ppost" title="${esc(g.posts.join(' + '))}">${esc(g.posts.join(' + '))}</div></div>`;
+      return `<span class="pchip k-${k}" title="${esc(g.sh.name + (time ? ' · ' + time : '') + ' · ' + g.posts.join(' + '))}">${esc(g.sh.name)}</span>`;
     }).join('');
     const off = mine.some(a => !a.post_id);
     const body = duties
@@ -1180,11 +1180,7 @@ $('discardBtn').onclick = discardDraft;
 $('publishBtn').onclick = publish;
 $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
 $('swapBtn').onclick = () => { S.swapMode = !S.swapMode; S.swapSel = null; closePop(); renderToolbar(); renderGrid() };
-$('issBadge').onclick = () => { if (S.editing) { $('issues').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return }
-  const L = A.list.filter(i => i.sev !== 'info');
-  modal(`<div class="mh"><h2>Roster check</h2><button class="btn ic" data-x>${ICON.x}</button></div>${L.length ? `<div class="callout warn"><ul>${L.map(i => `<li>${i.html}</li>`).join('')}</ul></div>` : '<div class="callout info">Every post is covered and everyone has a balanced week.</div>'}${A.doubles ? `<p class="sub">${A.doubles} people on double duty (overtime).</p>` : ''}`,
-    { onOpen: b => b.querySelector('[data-x]').onclick = () => closeModal() });
-};
+$('issBadge').onclick = openChecks;
 
 function showTab(t) {
   if (t === 'settings' && !S.admin) t = 'roster';
@@ -1219,52 +1215,103 @@ addEventListener('keydown', e => {
 });
 
 /* ====================================================================== summary */
-let sumSort = { k: 'name', dir: 1 };
+/* ====================================================================== week data (Summary + Staff) */
+/* Each person's week across the rosters in force (the one on screen for the current department).
+   Views of the same roster (same printed title) are counted once. */
+async function weekData(prefer) {
+  const reps = groupReps(prefer || S.deptId), all = [], basis = [];
+  for (const d of S.meta.departments) {
+    if (!reps.has(d.id)) continue;
+    const v = d.id === S.deptId && curVer() ? curVer() : inForce(d.id);
+    if (!v) continue;
+    const data = await versionData(v.id);
+    basis.push({ d, v });
+    data.assignments.forEach(a => all.push({ ...a, _dept: d.id })); data.bench.forEach(b => all.push({ ...b, _bench: 1, _dept: d.id }));
+  }
+  const W = new Map();
+  for (const s of S.meta.staff) {
+    const days = Array.from({ length: 7 }, () => ({ k: [], off: false, bench: false })), seen = new Set(), c = { M: 0, E: 0, N: 0, O: 0 };
+    let duty = 0, off = new Set(), bench = new Set(), depts = new Set();
+    all.filter(a => a.staff_id === s.id).forEach(a => {
+      depts.add(a._dept);
+      if (a._bench) { bench.add(a.weekday); days[a.weekday].bench = true; return }
+      if (a.post_id == null) { off.add(a.weekday); days[a.weekday].off = true; return }
+      const po = M.post.get(a.post_id); if (!po) return; const sh = M.shift.get(po.shift_id), key = a.weekday + '|' + sh.id;
+      if (seen.has(key)) return; seen.add(key); duty++; c[cat(sh)]++; days[a.weekday].k.push({ cat: cat(sh), name: sh.name });
+    });
+    const target = Math.max(0, (s.duty_target ?? 6) - bench.size);
+    W.set(s.id, { s, ...c, duty, target, diff: duty - target, off: off.size, bench: bench.size, days, depts, clash: days.some(x => x.off && x.k.length) });
+  }
+  return { W, basis };
+}
+const CATK = { M: 'm', E: 'e', N: 'n', O: 'o' };
+const weekStrip = w => `<div class="wk7">${w.days.map((d, i) => {
+  const t = d.k.length ? d.k.map(x => x.name).join(' + ') : d.bench ? 'Benched' : d.off ? 'Day off' : 'Not rostered';
+  const cls = d.k.length ? (d.off ? 'clash' : '') : d.bench ? 'bench' : d.off ? 'off' : 'none';
+  return `<span class="w1 ${cls}" title="${DAYS_LONG[i]}: ${esc(t)}${d.off && d.k.length ? ' (also Day off!)' : ''}">${d.k.length ? d.k.map(x => `<i class="k-${CATK[x.cat]}"></i>`).join('') : ''}<b>${DAYS[i][0]}</b></span>`;
+}).join('')}</div>`;
+const statusPill = w => w.clash ? '<span class="st clash">Clash</span>'
+  : !w.duty && !w.off ? '<span class="st none">Not rostered</span>'
+  : w.diff > 0 ? `<span class="st extra">+${w.diff} extra</span>`
+  : w.diff < 0 ? `<span class="st short">${w.diff} short</span>`
+  : !w.off && !w.bench ? '<span class="st nooff">No day off</span>'
+  : '<span class="st ok">On target</span>';
+
+/* ====================================================================== summary */
+let sumSort = 'name';
 async function renderSummary() {
   const sel = $('sumDept'), cur = sel.value || 'all';
   sel.innerHTML = '<option value="all">All departments</option>' + S.meta.departments.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('');
   sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'all';
-  const depts = sel.value === 'all' ? S.meta.departments : [M.dept.get(sel.value)];
-  // per department: the version on screen for the current department, otherwise the one in force
-  const basis = [], all = [];
-  const reps = groupReps(sel.value !== 'all' ? sel.value : S.deptId);
-  for (const d of S.meta.departments) {
-    if (!reps.has(d.id)) continue;   // a Male/Female view of a roster already counted
-    const v = d.id === S.deptId && curVer() ? curVer() : inForce(d.id);
-    if (!v) continue;
-    const data = await versionData(v.id);
-    if (depts.includes(d)) basis.push(`${esc(d.name)}: ${v.status === 'draft' ? 'draft' : 'from'} ${fmtDate(v.effective_from)}`);
-    data.assignments.forEach(a => all.push({ ...a, _dept: d.id })); data.bench.forEach(b => all.push({ ...b, _bench: 1, _dept: d.id }));
-  }
-  $('sumBasis').innerHTML = basis.join(' · ') || 'No published rosters';
-  const ids = new Set(depts.map(d => d.id));
-  const people = S.meta.staff.filter(s => [...deptsOfStaff(s.id)].some(x => ids.has(x)) || all.some(a => a.staff_id === s.id && ids.has(a._dept)));
-  const rows = people.map(s => {
-    const duty = new Set(), off = new Set(), bench = new Set(), c = { M: 0, E: 0, N: 0, O: 0 };
-    all.filter(a => a.staff_id === s.id).forEach(a => {
-      if (a._bench) return bench.add(a.weekday);
-      if (a.post_id == null) return off.add(a.weekday);
-      const po = M.post.get(a.post_id); if (!po) return; const sh = M.shift.get(po.shift_id), k = a.weekday + '|' + sh.id;
-      if (!duty.has(k)) { duty.add(k); c[cat(sh)]++ }
-    });
-    const target = Math.max(0, (s.duty_target ?? 6) - bench.size);
-    return { s, name: s.display_name, dept: [...deptsOfStaff(s.id)].map(x => M.dept.get(x)?.name).filter(Boolean).join(', '), ...c, off: off.size, bench: bench.size, duty: duty.size, target, double: duty.size - target };
-  });
-  const k = sumSort.k;
-  rows.sort((a, b) => (typeof a[k] === 'string' ? a[k].localeCompare(b[k]) : a[k] - b[k]) * sumSort.dir || a.name.localeCompare(b.name));
-  const H = [['name', 'Name'], ['dept', 'Department'], ['M', 'Morning'], ['E', 'Evening'], ['N', 'Night'], ['O', 'Other'], ['off', 'Off'], ['bench', 'Bench'], ['duty', 'Duty'], ['target', 'Target'], ['double', 'Double']];
-  const n = (v, cls = '') => `<td class="n ${cls} ${v === 0 && !cls ? 'zero' : ''}">${v}</td>`;
-  $('sumTable').innerHTML = `<thead><tr>${H.map(([k2, t]) => `<th class="s ${['name', 'dept'].includes(k2) ? '' : 'n'}" data-k="${k2}">${t}${sumSort.k === k2 ? (sumSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>` +
-    (rows.length ? rows.map(r => `<tr><td><b>${esc(r.name)}</b>${r.s.active ? '' : ' <span class="tag inact">inactive</span>'}</td><td>${esc(r.dept)}</td>${n(r.M)}${n(r.E)}${n(r.N)}${n(r.O)}${n(r.off, r.off === 0 && !r.bench ? 'bad' : '')}${n(r.bench)}${n(r.duty, r.duty !== r.target ? 'bad' : '')}${n(r.target)}${n(r.double, r.double > 0 ? 'good' : r.double < 0 ? 'bad' : '')}</tr>`).join('')
-      : '<tr><td colspan="11" class="empty">No staff</td></tr>') + '</tbody>';
+  $('sumSortSel').value = sumSort;
+  const { W, basis } = await weekData(sel.value !== 'all' ? sel.value : S.deptId);
+  const ids = new Set(sel.value === 'all' ? S.meta.departments.map(d => d.id) : [sel.value]);
+  $('sumBasis').innerHTML = basis.filter(b => sel.value === 'all' || ids.has(b.d.id) || sameRoster(b.d, M.dept.get(sel.value))).map(b => `${esc(b.d.name)} · ${b.v.status === 'draft' ? 'draft' : 'from'} ${fmtDate(b.v.effective_from)}`).join('  ·  ') || 'No published rosters';
+  let rows = [...W.values()].filter(w => [...deptsOfStaff(w.s.id)].some(x => ids.has(x)) || [...w.depts].some(x => ids.has(x)));
+  const order = { name: (a, b) => a.s.display_name.localeCompare(b.s.display_name), duty: (a, b) => b.duty - a.duty, extra: (a, b) => b.diff - a.diff, short: (a, b) => a.diff - b.diff,
+    issues: (a, b) => (b.clash - a.clash) || (Math.abs(b.diff) - Math.abs(a.diff)) };
+  rows.sort((a, b) => order[sumSort](a, b) || a.s.display_name.localeCompare(b.s.display_name));
+  const act = rows.filter(w => w.duty || w.off);
+  const T = { duties: act.reduce((t, w) => t + w.duty, 0), on: act.filter(w => w.diff === 0 && !w.clash).length, extra: act.filter(w => w.diff > 0), short: act.filter(w => w.diff < 0), nooff: act.filter(w => !w.off && !w.bench).length, clash: act.filter(w => w.clash).length };
+  const scale = Math.max(8, ...rows.map(w => Math.max(w.duty, w.target)));
+  const tile = (lbl, val, sub, cls = '') => `<div class="stile ${cls}"><span>${lbl}</span><b>${val}</b><small>${sub}</small></div>`;
+  $('sumBody').innerHTML = `<div class="stiles">
+      ${tile('People rostered', act.length, `${rows.length} staff in view`)}
+      ${tile('Duties this week', T.duties, `${(T.duties / Math.max(1, act.length)).toFixed(1)} per person`)}
+      ${tile('On target', T.on, `${Math.round(T.on / Math.max(1, act.length) * 100)}% of people`, 'ok')}
+      ${tile('Extra duty', T.extra.length, T.extra.length ? `+${T.extra.reduce((t, w) => t + w.diff, 0)} duties in total` : 'nobody over target', T.extra.length ? 'extra' : '')}
+      ${tile('Below target', T.short.length, T.short.length ? `${T.short.reduce((t, w) => t + w.diff, 0)} duties in total` : 'nobody under target', T.short.length ? 'short' : '')}
+      ${tile('Clashes · no day off', `${T.clash} · ${T.nooff}`, 'duty on a day off · works 7 days', T.clash || T.nooff ? 'clash' : '')}
+    </div>
+    <div class="slegend"><span><i class="k-m"></i>Morning</span><span><i class="k-e"></i>Evening</span><span><i class="k-n"></i>Night</span><span><i class="k-o"></i>Other</span><span><i class="lg-off"></i>Day off</span><span><i class="lg-tgt"></i>Target</span></div>
+    <div class="slist">${rows.length ? rows.map(w => {
+      const seg = (k, n) => n ? `<i class="k-${k}" style="width:${n / scale * 100}%" title="${n} ${{ m: 'Morning', e: 'Evening', n: 'Night', o: 'Other' }[k]}">${n}</i>` : '';
+      return `<div class="srow${w.s.active ? '' : ' inact'}" data-s="${w.s.id}">
+        <div class="sname">${avatar(w.s.id, w.s.display_name)}<div><b>${esc(w.s.display_name)}</b><small>${[...deptsOfStaff(w.s.id)].map(x => esc(M.dept.get(x)?.name || '')).join(' · ') || '—'}</small></div></div>
+        ${weekStrip(w)}
+        <div class="sbar"><div class="strack">${seg('m', w.M)}${seg('e', w.E)}${seg('n', w.N)}${seg('o', w.O)}<span class="stgt" style="left:${w.target / scale * 100}%" title="Target ${w.target}"></span></div><span class="snum"><b>${w.duty}</b>/${w.target}</span></div>
+        <div class="soff">${w.off ? `${w.off} off` : '<em>no off</em>'}${w.bench ? ` · ${w.bench} bench` : ''}</div>
+        ${statusPill(w)}
+      </div>`;
+    }).join('') : '<div class="empty">No staff</div>'}</div>`;
 }
 $('sumDept').onchange = renderSummary;
-$('sumTable').addEventListener('click', e => { const th = e.target.closest('th[data-k]'); if (!th) return; sumSort = { k: th.dataset.k, dir: sumSort.k === th.dataset.k ? -sumSort.dir : 1 }; renderSummary() });
+$('sumSortSel').onchange = e => { sumSort = e.target.value; renderSummary() };
+$('sumBody').addEventListener('click', e => { const r = e.target.closest('.srow'); if (!r) return; showTab('roster'); setFind(r.dataset.s) });
 $('sumPrint').onclick = () => printAs('p-summary');
 
 /* ====================================================================== staff */
 const BLOOD = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-function renderStaff() {
+const SI = {
+  phone: '<svg viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
+  id: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="12" r="2.5"/><path d="M14 10h4M14 14h3"/></svg>',
+  cal: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M8 2v4M16 2v4"/></svg>',
+  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+};
+let staffSeq = 0;
+async function renderStaff() {
+  const seq = ++staffSeq;
   const sel = $('staffDept'), cur = sel.value || 'all';
   sel.innerHTML = '<option value="all">All departments</option>' + S.meta.departments.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('') + '<option value="inactive">Inactive</option>';
   sel.value = [...sel.options].some(o => o.value === cur) ? cur : 'all';
@@ -1272,19 +1319,29 @@ function renderStaff() {
   const list = S.meta.staff.filter(s => {
     if (sel.value === 'inactive') { if (s.active) return false } else if (sel.value !== 'all' && !deptsOfStaff(s.id).has(sel.value)) return false;
     return !f || [s.display_name, s.full_name, s.emp_id, s.mobile, s.blood_group].some(x => String(x || '').toLowerCase().includes(f));
-  });
+  }).sort((a, b) => a.display_name.localeCompare(b.display_name));
   $('staffCount').textContent = `${list.length} of ${S.meta.staff.length} staff · ${S.meta.staff.filter(s => s.active).length} active`;
-  const tel = m => m ? `<a href="tel:${esc(m.replace(/[^\d+]/g, ''))}">${esc(m)}</a>` : '<span class="mini">—</span>';
-  $('staffTable').innerHTML = `<thead><tr><th>Name</th><th>Emp ID</th><th>Department</th><th>Mobile</th><th>Blood</th><th>Joined</th><th>Usual hours</th><th class="n">Target</th>${S.admin ? '<th></th>' : ''}</tr></thead><tbody>` +
-    (list.length ? list.map(s => `<tr><td><b>${esc(s.display_name)}</b>${s.full_name ? `<div class="mini">${esc(s.full_name)}</div>` : ''}${s.active ? '' : ' <span class="tag inact">inactive</span>'}</td>
-      <td>${esc(s.emp_id || '—')}</td><td>${[...deptsOfStaff(s.id)].map(x => `<span class="tag">${esc(M.dept.get(x)?.name || '')}</span>`).join('') || '<span class="mini">—</span>'}</td>
-      <td>${tel(s.mobile)}</td><td>${s.blood_group ? `<span class="tag" style="background:#fee2e2;color:#991b1b">${esc(s.blood_group)}</span>` : '—'}</td>
-      <td>${s.joining_date ? fmtDate(s.joining_date) : '—'}</td><td>${esc(s.default_timing || '—')}</td><td class="n">${s.duty_target}</td>
-      ${S.admin ? `<td><button class="btn sm" data-edit="${s.id}">Edit</button></td>` : ''}</tr>`).join('')
-      : `<tr><td colspan="9" class="empty">No staff match.</td></tr>`) + '</tbody>';
+  const { W } = await weekData();
+  if (seq !== staffSeq) return;
+  const tel = m => m ? `<a href="tel:${esc(m.replace(/[^\d+]/g, ''))}">${esc(m)}</a>` : '<span class="nil">No mobile</span>';
+  $('staffGrid').innerHTML = list.length ? list.map(s => {
+    const w = W.get(s.id);
+    return `<article class="scard${s.active ? '' : ' inact'}">
+      <header>${avatar(s.id, s.display_name)}<div class="sn"><b>${esc(s.display_name)}</b><small>${esc(s.full_name || (s.active ? 'Active' : 'Inactive'))}</small></div>
+        ${s.blood_group ? `<span class="blood" title="Blood group">${esc(s.blood_group)}</span>` : ''}${S.admin ? `<button class="btn ic sm" data-edit="${s.id}" title="Edit">${SI.edit}</button>` : ''}</header>
+      <div class="sdepts">${[...deptsOfStaff(s.id)].map(x => `<span>${esc(M.dept.get(x)?.name || '')}</span>`).join('') || '<span class="nil">No department</span>'}${s.active ? '' : '<span class="tag inact">inactive</span>'}</div>
+      <dl>
+        <div>${SI.phone}<dd>${tel(s.mobile)}</dd></div>
+        <div>${SI.id}<dd>${s.emp_id ? 'Emp ID ' + esc(s.emp_id) : '<span class="nil">No Emp ID</span>'}</dd></div>
+        <div>${SI.cal}<dd>${s.joining_date ? 'Joined ' + fmtDate(s.joining_date) : '<span class="nil">Joining date not set</span>'}</dd></div>
+        <div>${SI.clock}<dd>${s.default_timing ? esc(s.default_timing) : '<span class="nil">Usual shift hours</span>'}</dd></div>
+      </dl>
+      <footer><span class="lbl">This week</span>${w ? weekStrip(w) : ''}<span class="snum"><b>${w ? w.duty : 0}</b>/${s.duty_target ?? 6}</span></footer>
+    </article>`;
+  }).join('') : '<div class="empty">No staff match.</div>';
 }
 $('staffFind').oninput = renderStaff; $('staffDept').onchange = renderStaff;
-$('staffTable').addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) editStaff(M.staff.get(b.dataset.edit)) });
+$('staffGrid').addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) editStaff(M.staff.get(b.dataset.edit)) });
 $('addStaff').onclick = () => editStaff(null);
 
 async function editStaff(s) {
@@ -1369,7 +1426,7 @@ function renderSettings() {
       </div>
       <h3 style="margin-top:16px">Shifts &amp; posts <span class="mini">· min/max = staff needed per post each day</span></h3>
       ${shiftsOf(d.id).map(s => `<div class="shift-box">
-        <div class="shift-row" style="background:${esc(s.color)}55">
+        <div class="shift-row" style="background:${esc(s.color)}40;--sc:${esc(s.color)}">
           <input type="color" data-t="s" data-id="${s.id}" data-f="color" value="${esc(s.color)}" title="Colour">
           ${inp('s', s, 'name', 'type="text" class="w-name" maxlength="30" placeholder="Shift name" aria-label="Shift name"')}
           ${inp('s', s, 'time_label', 'type="text" class="w-time" maxlength="30" placeholder="7 am – 3 pm" aria-label="Shift time"')}
@@ -1651,6 +1708,7 @@ async function authChanged(fromLogin) {
   S.user = await API.user();
   try { S.admin = S.user ? !!(await API.isAdmin()) : false } catch (e) { S.admin = false }
   if (fromLogin) toast(S.admin ? 'Signed in as admin' : 'This account is not a roster admin', { err: !S.admin });
+  if (S.admin) setTimeout(applyDataFixes, 400);
   S.versions = await API.versions();
   renderAuth();
   if (S.deptId) { const v = curVer(); if (!v || (v.status === 'draft' && !S.admin)) await selectDept(S.deptId); else await selectVersion(S.verId) }
@@ -1688,6 +1746,7 @@ async function setupSplitRosters(btn) {
     if (lab) await API.upsert('roster_departments', { ...lab, sort: 3 });
     await API.upsert('roster_shifts', D.shifts);
     await API.upsert('roster_posts', D.posts);
+    for (const dep of D.departments) if (!S.meta.signatories.some(g => g.department_id === dep.id)) await API.upsert('roster_signatories', (D.signatories || []).filter(g => g.department_id === dep.id));
     const mem = D.members.map(m => { const s = who(m.name); return s && { staff_id: s.id, department_id: m.department_id } }).filter(Boolean);
     if (mem.length) await API.upsert('roster_staff_departments', mem, 'staff_id,department_id');
     for (const v of D.versions) {
@@ -1709,11 +1768,132 @@ async function setupSplitRosters(btn) {
   }
 }
 
+
+/* ====================================================================== one-time data updates (admin) */
+/* Requested changes for databases set up earlier: rename the 2 pm – 10 pm Evening post "General" to
+   "Histopathology" and give the Male / Female collection rosters the default signatories.
+   Runs once per browser for an admin, and only changes what still needs it. */
+const DEFAULT_SIGS = [['Md Tufazzal Hossain', 'Quality Control Manager & Lab In-charge, A.S.H'], ['Golam Raquib', 'Deputy General Manager, A.S.H'], ['Md Hafizur Rahman', 'Director (Hospital Supervision), A.S.H'], ['Prof. Dr. Md. Maruf-Ur-Rahman', 'Chief Co-Ordinator, Laboratory Services, A.S.H'], ['Prof. Dr. Nahiduzzaman Shazzad', 'Supervised Director, Laboratory Services, A.S.H']];
+const HISTO_POST = '3d8d1fd9-af66-52e3-90d1-df85227358fb';
+function defaultSigs() {
+  const src = [...S.meta.departments].sort(by('sort')).map(d => S.meta.signatories.filter(g => g.department_id === d.id).sort(by('sort'))).find(l => l.length);
+  return src ? src.map(g => [g.name, g.designation || '']) : DEFAULT_SIGS;
+}
+async function addDefaultSigs(deptId) {
+  await API.upsert('roster_signatories', defaultSigs().map(([n, ds], i) => ({ id: uuid(), department_id: deptId, name: n, designation: ds, sort: i })));
+}
+async function applyDataFixes() {
+  if (!S.admin || applyDataFixes.busy) return;
+  let done = false; try { done = localStorage.getItem('roster_fix_v1') === '1' } catch (e) { }
+  if (done) return;
+  applyDataFixes.busy = true;
+  const notes = [];
+  try {
+    const histo = S.meta.posts.find(p => p.id === HISTO_POST && p.name === 'General');
+    if (histo) { await API.upsert('roster_posts', { ...histo, name: 'Histopathology' }); notes.push('Evening post is now “Histopathology”') }
+    const bare = SPLIT_IDS.map(id => M.dept.get(id)).filter(d => d && !S.meta.signatories.some(g => g.department_id === d.id));
+    for (const d of bare) await addDefaultSigs(d.id);
+    if (bare.length) notes.push('default signatures added to ' + bare.map(d => d.name).join(' and '));
+    try { localStorage.setItem('roster_fix_v1', '1') } catch (e) { }
+    if (notes.length) { await reloadMeta(); toast('Updated: ' + notes.join(' · '), { ms: 6000 }) }
+  } catch (e) { console.warn('Roster data update skipped:', errMsg(e)) }
+  applyDataFixes.busy = false;
+}
+
+/* ====================================================================== roster check (detailed popup) */
+const SHIFT_KIND = sh => ({ M: 'm', E: 'e', N: 'n', O: 'o' }[cat(sh)]);
+/* Everything a person does on one day: this roster's posts plus other rosters they are on. */
+function dayDuties(staffId, wd) {
+  const multi = deptsOfStaff(staffId).size > 1;
+  const rows = S.data.assignments.filter(a => a.weekday === wd && a.staff_id === staffId).map(a => ({ a, dept: S.deptId }))
+    .concat(multi ? (OTHER || []).filter(a => a.weekday === wd && a.staff_id === staffId).map(a => ({ a, dept: a._dept })) : []);
+  return rows.map(({ a, dept }) => {
+    if (!a.post_id) return { off: true, dept };
+    const po = M.post.get(a.post_id), sh = po && M.shift.get(po.shift_id);
+    return sh ? { sh, po, dept, note: a.timing_note } : null;
+  }).filter(Boolean);
+}
+const deptTag = id => id && id !== S.deptId ? ` <span class="ck-dept">${esc((M.dept.get(id) || {}).name || '')}</span>` : '';
+const shiftTag = d => `<span class="ck-shift k-${SHIFT_KIND(d.sh)}">${esc(d.sh.name)}</span> ${esc(d.po.name)}${deptTag(d.dept)}`;
+/* Same shift on several posts reads as one: "Evening Outdoor (Male) + Outdoor (Female)". */
+const shiftTags = list => { const g = new Map(); list.forEach(d => { const k = d.sh.id + '|' + d.dept; if (!g.has(k)) g.set(k, { ...d, posts: [] }); g.get(k).posts.push(d.po.name) }); return [...g.values()].map(d => `<span class="ck-shift k-${SHIFT_KIND(d.sh)}">${esc(d.sh.name)}</span> ${esc(d.posts.join(' + '))}${deptTag(d.dept)}`).join(' and ') };
+function checkReport() {
+  const R = { clash: [], gap: [], over: [], nooff: [], short: [], extra: [], inactive: [] };
+  for (const [k, c] of A.cells) {
+    if (!c.state) continue;
+    const [wd, pid] = k.split('|'), po = M.post.get(pid), sh = po && M.shift.get(po.shift_id); if (!sh) continue;
+    const names = S.data.assignments.filter(a => a.weekday === +wd && a.post_id === pid).map(a => staffName(a.staff_id));
+    const row = { key: k, html: `<b>${DAYS_LONG[+wd]}</b> · <span class="ck-shift k-${SHIFT_KIND(sh)}">${esc(sh.name)}</span> ${esc(po.name)}`,
+      detail: c.state === 'under' ? (c.n ? `${c.n} of ${c.min} needed (${esc(names.join(', '))}) · add ${c.min - c.n} more` : `nobody assigned · needs ${c.min}`) : `${c.n} assigned, max ${c.max} (${esc(names.join(', '))})` };
+    (c.state === 'under' ? R.gap : R.over).push(row);
+  }
+  for (const p of A.people.values()) {
+    const s = M.staff.get(p.id); if (!s) continue;
+    const nm = esc(s.display_name);
+    for (const wd of p.off) {
+      const duty = dayDuties(p.id, wd).filter(d => !d.off);
+      if (duty.length) {
+        const offIn = dayDuties(p.id, wd).find(d => d.off);
+        R.clash.push({ staff: p.id, html: `<b>${nm}</b> on <b>${DAYS_LONG[wd]}</b>`, detail: `rostered on ${shiftTags(duty)} but also marked <span class="ck-off">Day off</span>${offIn && offIn.dept !== S.deptId ? deptTag(offIn.dept) : ''}` });
+      }
+    }
+    for (const wd of p.bench) {
+      const duty = dayDuties(p.id, wd).filter(d => !d.off);
+      if (duty.length || p.off.has(wd)) R.clash.push({ staff: p.id, html: `<b>${nm}</b> on <b>${DAYS_LONG[wd]}</b>`, detail: `benched${(S.data.bench.find(b => b.staff_id === p.id && b.weekday === wd) || {}).reason ? ' (' + esc(S.data.bench.find(b => b.staff_id === p.id && b.weekday === wd).reason) + ')' : ''} but still ${duty.length ? 'rostered on ' + shiftTags(duty) : 'listed as Day off'}` });
+    }
+    if (!s.active && (p.duties || p.off.size)) R.inactive.push({ staff: p.id, html: `<b>${nm}</b>`, detail: 'is marked inactive in Staff but appears on this roster' });
+    if (!p.off.size && !p.bench.size && s.active && p.duties) R.nooff.push({ staff: p.id, html: `<b>${nm}</b>`, detail: `works all 7 days (${p.duties} duties) · give one day off` });
+    const doubles = [];
+    for (let wd = 0; wd < 7; wd++) { const sh = [...new Set(dayDuties(p.id, wd).filter(d => !d.off).map(d => d.sh.id))].map(id => M.shift.get(id)); if (sh.length > 1) doubles.push(`${DAYS[wd]} (${sh.map(x => x.name).join(' + ')})`) }
+    if (p.duties > p.target) R.extra.push({ staff: p.id, n: p.duties - p.target, html: `<b>${nm}</b> <span class="ck-num">+${p.duties - p.target}</span>`, detail: `${p.duties} duties for a target of ${p.target}${doubles.length ? ' · two shifts on ' + doubles.join(', ') : ''}${p.other ? ` · ${p.other} on other rosters` : ''}` });
+    else if (p.duties < p.target && s.active) {
+      const free = []; for (let wd = 0; wd < 7; wd++) if (!dayDuties(p.id, wd).length && !p.bench.has(wd)) free.push(DAYS[wd]);
+      R.short.push({ staff: p.id, n: p.target - p.duties, html: `<b>${nm}</b> <span class="ck-num">−${p.target - p.duties}</span>`, detail: p.duties ? `${p.duties} of ${p.target} duties${free.length ? ' · free on ' + free.join(', ') : ''}` : 'not on this week’s roster at all' });
+    }
+  }
+  R.extra.sort((a, b) => b.n - a.n); R.short.sort((a, b) => b.n - a.n);
+  return R;
+}
+function openChecks() {
+  if (!A || !curVer()) return;
+  const R = checkReport(), d = dept(), v = curVer();
+  const SEC = [
+    ['clash', 'err', 'Clashes', 'Someone is in two places at once. Fix these first.'],
+    ['gap', 'warn', 'Posts not covered', 'Fewer people than the post needs.'],
+    ['over', 'warn', 'Too many on a post', 'More people than the post allows.'],
+    ['nooff', 'warn', 'No day off', 'Everyone should get at least one day off a week.'],
+    ['short', 'warn', 'Below weekly target', 'Fewer duties than their target. Free days are listed.'],
+    ['inactive', 'warn', 'Inactive staff on the roster', ''],
+    ['extra', 'info', 'Extra duty (overtime)', 'More duties than their target. Allowed, shown for payroll and fairness.'],
+  ];
+  const total = k => R[k].length;
+  const chips = SEC.filter(([k]) => total(k)).map(([k, sev, t]) => `<a class="ck-chip ${sev}" href="#ck-${k}">${total(k)} ${esc(t.toLowerCase())}</a>`).join('');
+  const body = SEC.filter(([k]) => total(k)).map(([k, sev, t, sub]) => `<section class="ck-sec ${sev}" id="ck-${k}">
+      <header><span class="ck-ic">${sev === 'err' ? '!' : sev === 'warn' ? '!' : '+'}</span><div><h3>${esc(t)} <span>${total(k)}</span></h3>${sub ? `<p>${esc(sub)}</p>` : ''}</div></header>
+      ${R[k].map(x => `<div class="ck-row"><div class="ck-main"><div class="ck-t">${x.html}</div><div class="ck-d">${x.detail}</div></div>
+        <button class="btn sm" ${x.key ? `data-ck-cell="${x.key}"` : `data-ck-staff="${x.staff}"`}>${x.key ? 'Show post' : 'Show week'}</button></div>`).join('')}
+    </section>`).join('');
+  const ok = !SEC.some(([k]) => total(k));
+  modal(`<div class="mh"><div><div class="eyebrow">Roster check</div><h2>${esc(d.name)} <span class="ck-ver">from ${fmtDate(v.effective_from)}</span></h2></div><button class="btn ic" data-x>${ICON.x}</button></div>
+    ${ok ? `<div class="ck-ok">${ICON.check}<div><b>All good.</b> Every post is covered and everyone has a balanced week.</div></div>` : `<div class="ck-chips">${chips}</div><div class="ck-body">${body}</div>`}
+    <p class="ck-foot">Duties are counted across every roster a person is on. Rosters with the same printed title (for example Sample Collection and its Male / Female versions) count once.</p>`, {
+    wide: true, onOpen: b => {
+      b.querySelector('[data-x]').onclick = () => closeModal();
+      b.addEventListener('click', e => {
+        const c = e.target.closest('[data-ck-cell]'), s = e.target.closest('[data-ck-staff]'), j = e.target.closest('.ck-chip');
+        if (j) { e.preventDefault(); const t = b.querySelector(j.getAttribute('href')); t && t.scrollIntoView({ behavior: 'smooth', block: 'start' }); return }
+        if (c) { closeModal(); if (S.focus) setFocus(null); if (S.day != null) setDay(null); setTimeout(() => flashCell(c.dataset.ckCell), 60) }
+        if (s) { closeModal(); setFind(s.dataset.ckStaff) }
+      });
+    }
+  });
+}
+
 /* ====================================================================== init */
 async function init() {
   if (DEMO) {
     $('demoBanner').hidden = false;
-    document.querySelectorAll('.applink').forEach(a => a.href = './');
+    document.querySelectorAll('.appsw a.al').forEach(a => a.href = './');
     await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'roster-demo.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s) });
     API = demoApi(); window.API = API;
   }
@@ -1734,6 +1914,7 @@ async function init() {
   if (d) await selectDept(d.id); else { renderToolbar(); renderGrid() }
   showTab(S.tab);
   API.onAuth(() => authChanged());
+  if (S.admin) applyDataFixes();
   // keep viewers up to date
   setInterval(async () => {
     if (S.editing || document.hidden || $('modal').classList.contains('s')) return;

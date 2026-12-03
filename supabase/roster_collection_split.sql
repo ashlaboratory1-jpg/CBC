@@ -28,6 +28,20 @@ insert into roster_posts (id, shift_id, name, min_staff, max_staff, sort) values
   ('76300f18-fd1e-5dee-a325-6c730987bad3', '98014a0d-392e-5e00-a1b1-bc93c765f213', 'Outdoor (Female)', 1, 3, 0)
 on conflict (id) do nothing;
 
+-- Signatories printed at the bottom (the hospital's default five)
+insert into roster_signatories (id, department_id, name, designation, sort) values
+  ('91f16b85-e932-55cb-a141-87c221f50acc', '8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', 'Md Tufazzal Hossain', 'Quality Control Manager & Lab In-charge, A.S.H', 0),
+  ('20b20f37-1a45-534e-a717-9ff3a01d2353', '8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', 'Golam Raquib', 'Deputy General Manager, A.S.H', 1),
+  ('c29c7e13-8843-50d8-a43a-ac70c588596e', '8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', 'Md Hafizur Rahman', 'Director (Hospital Supervision), A.S.H', 2),
+  ('bf31aad5-37f2-5b7f-ac28-2df32526d315', '8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', 'Prof. Dr. Md. Maruf-Ur-Rahman', 'Chief Co-Ordinator, Laboratory Services, A.S.H', 3),
+  ('5e5a0e18-c0fc-51cd-afc2-c558f5ea1fd6', '8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', 'Prof. Dr. Nahiduzzaman Shazzad', 'Supervised Director, Laboratory Services, A.S.H', 4),
+  ('80fa3675-ef0f-5115-a8ea-4f3916621315', '96041da6-c860-579a-a476-4f8d4b8df79d', 'Md Tufazzal Hossain', 'Quality Control Manager & Lab In-charge, A.S.H', 0),
+  ('84afbb11-f758-5b1e-ae51-bfb8ace8fb8c', '96041da6-c860-579a-a476-4f8d4b8df79d', 'Golam Raquib', 'Deputy General Manager, A.S.H', 1),
+  ('24648d1d-6dc9-5d03-af27-73cbc17a0fc2', '96041da6-c860-579a-a476-4f8d4b8df79d', 'Md Hafizur Rahman', 'Director (Hospital Supervision), A.S.H', 2),
+  ('b22a3fad-44cc-5f13-a354-8dee338ed898', '96041da6-c860-579a-a476-4f8d4b8df79d', 'Prof. Dr. Md. Maruf-Ur-Rahman', 'Chief Co-Ordinator, Laboratory Services, A.S.H', 3),
+  ('03361690-2050-57d8-a0f6-fb617931964b', '96041da6-c860-579a-a476-4f8d4b8df79d', 'Prof. Dr. Nahiduzzaman Shazzad', 'Supervised Director, Laboratory Services, A.S.H', 4)
+on conflict (id) do nothing;
+
 -- Staff membership (so they appear in each roster's staff list)
 insert into roster_staff_departments (staff_id, department_id)
 select s.id, m.department_id

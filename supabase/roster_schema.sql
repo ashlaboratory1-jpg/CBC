@@ -253,7 +253,7 @@ insert into roster_posts (id, shift_id, name, min_staff, max_staff, sort) values
   ('4ae50e41-560c-5130-86f7-e77514013ff3', 'cd07c68b-7e46-5a11-a44a-a3b58bbc27f2', 'Outdoor (Female)', 1, 3, 2),
   ('d56f2b98-e2d4-59b9-a4e7-6a9be8195dd4', '677bec9d-42fc-543f-a622-a02140eba5d5', 'Indoor', 1, 2, 0),
   ('1b3d83e4-0ac0-5087-86db-bae2f1f37761', '677bec9d-42fc-543f-a622-a02140eba5d5', 'Outdoor (Com. mor)', 1, 2, 1),
-  ('3d8d1fd9-af66-52e3-90d1-df85227358fb', '9aaa8ef0-35ea-5d2c-a188-3c5b33d7884b', 'General', 0, 1, 0),
+  ('3d8d1fd9-af66-52e3-90d1-df85227358fb', '9aaa8ef0-35ea-5d2c-a188-3c5b33d7884b', 'Histopathology', 0, 1, 0),
   ('38d1cecf-1ecc-51c7-b193-44f0e345816f', '5f206cc3-02e2-517d-b8b9-63ca35a2a368', 'Cl.Path + Haem + Micro', 1, 2, 0),
   ('342d02e1-e56c-5621-916b-21cb27c39a69', '5f206cc3-02e2-517d-b8b9-63ca35a2a368', 'Blood Bank', 1, 2, 1),
   ('13134236-7467-5322-8139-8c756a86de6a', '5f206cc3-02e2-517d-b8b9-63ca35a2a368', 'Serology + Report (Night)', 1, 2, 2),
