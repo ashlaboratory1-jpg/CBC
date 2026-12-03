@@ -10,6 +10,7 @@
      - Laboratory from 05 Dec 2026
    - It's safe to run again. The `reports` table is untouched.
    - **Already ran it before?** Also run [`supabase/roster_org.sql`](supabase/roster_org.sql) once. It adds the editable hospital name and address.
+   - For the separate **Male Collection** and **Female Collection** rosters (01 Dec 2026), also run [`supabase/roster_collection_split.sql`](supabase/roster_collection_split.sql) once. The combined Sample Collection roster stays. Rosters with the same printed title count as one roster in the checks and Summary, so duties are not counted twice.
 2. **Create the admin login.** In Supabase, open **Authentication → Users → Add user → Create new user**.
    - Email: `ash.laboratory1@gmail.com`
    - Choose a password and tick **Auto Confirm User**.

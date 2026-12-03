@@ -215,10 +215,23 @@ async function versionData(id) {
   return S.cache[id];
 }
 /* Assignments of other departments (in force, or draft if it is being edited) for staff in several departments. */
+/* Departments with the same printed title are one roster split into views (e.g. Sample Collection and its
+   Male / Female versions): their duties are never added together. */
+const rosterKey = d => String((d && (d.title || d.name)) || '').trim().toLowerCase();
+const sameRoster = (a, b) => !!a && !!b && rosterKey(a) === rosterKey(b);
+/* One department per group to count from: the preferred one if it is in the group, else the first by sort. */
+function groupReps(prefer) {
+  const reps = new Map();
+  for (const d of [...S.meta.departments].sort(by('sort'))) {
+    const k = rosterKey(d);
+    if (!reps.has(k) || (prefer && d.id === prefer)) reps.set(k, d.id);
+  }
+  return new Set(reps.values());
+}
 async function otherDeptData() {
-  const out = [];
+  const out = [], me = dept(), reps = groupReps();
   for (const d of S.meta.departments) {
-    if (d.id === S.deptId) continue;
+    if (d.id === S.deptId || sameRoster(d, me) || !reps.has(d.id)) continue;
     const v = inForce(d.id); if (!v) continue;
     const data = await versionData(v.id);
     data.assignments.forEach(a => out.push({ ...a, _dept: d.id }));
@@ -1145,7 +1158,9 @@ async function renderSummary() {
   const depts = sel.value === 'all' ? S.meta.departments : [M.dept.get(sel.value)];
   // per department: the version on screen for the current department, otherwise the one in force
   const basis = [], all = [];
+  const reps = groupReps(sel.value !== 'all' ? sel.value : S.deptId);
   for (const d of S.meta.departments) {
+    if (!reps.has(d.id)) continue;   // a Male/Female view of a roster already counted
     const v = d.id === S.deptId && curVer() ? curVer() : inForce(d.id);
     if (!v) continue;
     const data = await versionData(v.id);
