@@ -2033,8 +2033,8 @@ function printStaff() {
       <div class="sp-t"><b>Staff List</b><span>${esc(scope)} · ${total} staff · printed ${fmtDate(todayIso())}</span></div>
     </header>
     ${secs.map(({ d, list }) => `<section class="sp-sec"><h2>${esc(d.name)} <span>${list.length}</span></h2>
-      <table><thead><tr><th>#</th><th>Name</th><th>Full name</th><th>Emp ID</th><th>Mobile</th><th>Blood</th><th>Joined</th><th>Usual hours</th><th>Roster</th></tr></thead><tbody>
-      ${list.map((s, i) => `<tr><td>${i + 1}</td><td><b>${esc(s.display_name)}</b>${s.active ? '' : ' (inactive)'}</td><td>${esc(s.full_name || '')}</td><td>${esc(s.emp_id || '')}</td><td>${esc(s.mobile || '')}</td><td>${esc(s.blood_group || '')}</td><td>${s.joining_date ? dmy(s.joining_date) : ''}</td><td>${esc(s.default_timing || '')}</td><td>${esc(staffRosters(s))}</td></tr>`).join('')}
+      <table><thead><tr><th>#</th><th>Name</th><th>Full name</th><th>Emp ID</th><th>Blood</th><th>Joined</th><th class="sp-mob">Mobile</th></tr></thead><tbody>
+      ${list.map((s, i) => `<tr><td>${i + 1}</td><td><b>${esc(s.display_name)}</b>${s.active ? '' : ' (inactive)'}</td><td>${esc(s.full_name || '')}</td><td>${esc(s.emp_id || '')}</td><td>${esc(s.blood_group || '')}</td><td>${s.joining_date ? dmy(s.joining_date) : ''}</td><td class="sp-mob">${esc(s.mobile || '')}</td></tr>`).join('')}
       </tbody></table></section>`).join('')}`;
   closePop(); document.body.classList.add('p-staff');
   setTimeout(() => { window.print(); document.body.classList.remove('p-staff') }, 60);
@@ -2045,9 +2045,9 @@ async function exportStaffXlsx() {
   const wb = new ExcelJS.Workbook();
   const thin = { style: 'thin', color: { argb: 'FFB8C2BE' } }, B = { top: thin, left: thin, bottom: thin, right: thin };
   const fill = hex => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex } });
-  const H = ['#', 'Name', 'Full name', 'Emp ID', 'Mobile', 'Blood group', 'Joining date', 'Usual hours', 'Duties / week', 'Roster', 'Status'];
-  const row = (s, i) => [i + 1, s.display_name, s.full_name || '', s.emp_id || '', s.mobile || '', s.blood_group || '', s.joining_date ? dmy(s.joining_date) : '', s.default_timing || '', s.duty_target ?? 6, staffRosters(s), s.active ? 'Active' : 'Inactive'];
-  const widths = [5, 18, 26, 11, 15, 11, 13, 16, 12, 26, 10];
+  const H = ['#', 'Name', 'Full name', 'Emp ID', 'Blood group', 'Joining date', 'Duties / week', 'Status', 'Mobile'];
+  const row = (s, i) => [i + 1, s.display_name, s.full_name || '', s.emp_id || '', s.blood_group || '', s.joining_date ? dmy(s.joining_date) : '', s.duty_target ?? 6, s.active ? 'Active' : 'Inactive', s.mobile || ''];
+  const widths = [5, 18, 28, 12, 11, 13, 12, 10, 26];
   // Sheet 1: by department
   const ws = wb.addWorksheet('Staff by department', { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: .4, right: .4, top: .5, bottom: .5, header: 0, footer: 0 } } });
   ws.columns = widths.map(w => ({ width: w }));

@@ -892,3 +892,4 @@ header.app .tabs button.act svg{color:var(--g)}
   #staffPrint tr{break-inside:avoid}
   #staffPrint td:first-child,#staffPrint th:first-child{width:7mm;text-align:center}
 }
+@media print{#staffPrint th.sp-mob,#staffPrint td.sp-mob{width:42mm;white-space:nowrap}}
