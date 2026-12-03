@@ -574,7 +574,7 @@ function renderPrintSheet() {
 /* ====================================================================== command bar / side panel */
 const HINT = 'Double-click a cell to add people · drag to move · click any text to edit';
 function renderToolbar() {
-  $('depts').innerHTML = S.meta.departments.map(d => `<button data-d="${d.id}" class="${d.id === S.deptId ? 'act' : ''}">${esc(d.name)}</button>`).join('');
+  $('depts').innerHTML = S.meta.departments.filter(isRosterDept).map(d => `<button data-d="${d.id}" class="${d.id === S.deptId ? 'act' : ''}">${esc(d.name)}</button>`).join('');
   const vs = deptVersions(S.deptId);
   $('ver').innerHTML = vs.length ? vs.map(v => {
     const s = verStatus(v);
@@ -1334,7 +1334,7 @@ async function renderStaff() {
   const { W } = await weekData();
   if (seq !== staffSeq) return;
   const tel = m => m ? `<a href="tel:${esc(m.replace(/[^\d+]/g, ''))}">${esc(m)}</a>` : '<span class="nil">No mobile</span>';
-  $('staffGrid').innerHTML = list.length ? list.map(s => {
+  const card = s => {
     const w = W.get(s.id);
     return `<article class="scard${s.active ? '' : ' inact'}">
       <header>${avatar(s.id, s.display_name)}<div class="sn"><b>${esc(s.display_name)}</b>${s.full_name && s.full_name !== s.display_name ? `<small>${esc(s.full_name)}</small>` : ''}</div>
@@ -1343,7 +1343,8 @@ async function renderStaff() {
       ${staffDetails(s)}
       <footer><span class="lbl">This week</span>${w ? weekStrip(w) : ''}<span class="snum"><b>${w ? w.duty : 0}</b>/${s.duty_target ?? 6}</span></footer>
     </article>`;
-  }).join('') : '<div class="empty">No staff match.</div>';
+  };
+  $('staffGrid').innerHTML = list.length ? staffSections(list).map(({ d, list: L }) => `<section class="ssec"><h3>${esc(d.name)} <span>${L.length}</span>${d.id && !isRosterDept(d) ? '<em>staff group</em>' : ''}</h3><div class="sgrid">${L.map(card).join('')}</div></section>`).join('') : '<div class="empty">No staff match.</div>';
 }
 $('staffFind').oninput = renderStaff; $('staffDept').onchange = renderStaff;
 $('staffGrid').addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) editStaff(M.staff.get(b.dataset.edit)) });
@@ -1430,6 +1431,7 @@ function renderSettings() {
         ${mv('d', d)}${del('d', d, 'department')}
       </div>
       <h3 style="margin-top:16px">Shifts &amp; posts <span class="mini">· min/max = staff needed per post each day</span></h3>
+      ${isRosterDept(d) ? '' : '<div class="callout info">Staff group only: no roster tab. Add a shift to give it its own roster.</div>'}
       ${shiftsOf(d.id).map(s => `<div class="shift-box">
         <div class="shift-row" style="background:${esc(s.color)}40;--sc:${esc(s.color)}">
           <input type="color" data-t="s" data-id="${s.id}" data-f="color" value="${esc(s.color)}" title="Colour">
@@ -1751,7 +1753,7 @@ async function setupSplitRosters(btn) {
     if (lab) await API.upsert('roster_departments', { ...lab, sort: 3 });
     await API.upsert('roster_shifts', D.shifts);
     await API.upsert('roster_posts', D.posts);
-    for (const dep of D.departments) if (!S.meta.signatories.some(g => g.department_id === dep.id)) await API.upsert('roster_signatories', (D.signatories || []).filter(g => g.department_id === dep.id));
+    for (const dep of D.departments) if (!S.meta.signatories.some(g => g.department_id === dep.id)) { const g = (D.signatories || []).filter(g => g.department_id === dep.id); if (g.length) await API.upsert('roster_signatories', g) }
     const mem = D.members.map(m => { const s = who(m.name); return s && { staff_id: s.id, department_id: m.department_id } }).filter(Boolean);
     if (mem.length) await API.upsert('roster_staff_departments', mem, 'staff_id,department_id');
     for (const v of D.versions) {
@@ -1794,6 +1796,7 @@ async function applyDataFixes() {
       S.versions = await API.versions(); S.cache = {}; await reloadMeta(); await selectDept(S.deptId);
       toast('Updated: Histopathology (Evening 2 pm – 10 pm) is now part of the Male collection roster', { ms: 6000 });
     }
+    if (await addHistoDept()) { await reloadMeta(); renderToolbar(); toast('Added the Histopathology department (staff group; its duty stays on the Male collection roster)', { ms: 6000 }) }
   } catch (e) { console.warn('Histopathology update skipped:', errMsg(e)) }
   let done = false; try { done = localStorage.getItem('roster_fix_v1') === '1' } catch (e) { }
   if (done) return;
@@ -1994,6 +1997,102 @@ async function moveHistopathology() {
   return changed;
 }
 
+
+/* ====================================================================== staff groups, print, Excel */
+/* A department with no shifts is a staff group (e.g. Histopathology): no roster tab, but staff belong to it. */
+const isRosterDept = d => !!d && shiftsOf(d.id).some(s => postsOf(s.id).length);
+const HISTO_DEPT = '1a327e45-8938-569d-acf1-01753228eded';
+/* Each person once, under the department that describes them best: a staff group if they have one,
+   otherwise their own roster(s) rather than the combined Sample Collection view. */
+function staffSections(list) {
+  const order = [...S.meta.departments].sort(by('sort')), sec = new Map(order.map(d => [d.id, []])), none = [];
+  for (const s of list) {
+    let ds = [...deptsOfStaff(s.id)].map(id => M.dept.get(id)).filter(Boolean);
+    const groups = ds.filter(d => !isRosterDept(d));
+    if (groups.length) ds = groups; else if (ds.length > 1) ds = ds.filter(d => !isCombined(d.id));
+    if (!ds.length) none.push(s); else ds.forEach(d => sec.get(d.id).push(s));
+  }
+  return order.map(d => ({ d, list: sec.get(d.id) })).filter(x => x.list.length)
+    .concat(none.length ? [{ d: { id: '', name: 'No department' }, list: none }] : []);
+}
+function staffFiltered() {
+  const sel = $('staffDept').value || 'all', f = $('staffFind').value.trim().toLowerCase();
+  return S.meta.staff.filter(s => {
+    if (sel === 'inactive') { if (s.active) return false } else if (sel !== 'all' && !deptsOfStaff(s.id).has(sel)) return false;
+    return !f || [s.display_name, s.full_name, s.emp_id, s.mobile, s.blood_group].some(x => String(x || '').toLowerCase().includes(f));
+  }).sort((a, b) => a.display_name.localeCompare(b.display_name));
+}
+const staffRosters = s => [...deptsOfStaff(s.id)].map(id => M.dept.get(id)).filter(d => d && isRosterDept(d) && !isCombined(d.id)).map(d => d.name).join(', ');
+
+function printStaff() {
+  const secs = staffSections(staffFiltered()), o = ORG(), sel = $('staffDept');
+  const scope = sel.value === 'all' ? 'All departments' : sel.selectedOptions[0].textContent;
+  const total = secs.reduce((t, x) => t + x.list.length, 0);
+  $('staffPrint').innerHTML = `<header class="sp-h">
+      <div class="ps-brand"><img src="assets/aurora-logo.png" alt="" onerror="this.remove()"><div class="ps-name"><div class="hn">${esc(o.name)}</div><div class="ha">${esc(o.address)}</div></div><img src="assets/iso-badge.png" alt="" onerror="this.remove()"></div>
+      <div class="sp-t"><b>Staff List</b><span>${esc(scope)} · ${total} staff · printed ${fmtDate(todayIso())}</span></div>
+    </header>
+    ${secs.map(({ d, list }) => `<section class="sp-sec"><h2>${esc(d.name)} <span>${list.length}</span></h2>
+      <table><thead><tr><th>#</th><th>Name</th><th>Full name</th><th>Emp ID</th><th>Mobile</th><th>Blood</th><th>Joined</th><th>Usual hours</th><th>Roster</th></tr></thead><tbody>
+      ${list.map((s, i) => `<tr><td>${i + 1}</td><td><b>${esc(s.display_name)}</b>${s.active ? '' : ' (inactive)'}</td><td>${esc(s.full_name || '')}</td><td>${esc(s.emp_id || '')}</td><td>${esc(s.mobile || '')}</td><td>${esc(s.blood_group || '')}</td><td>${s.joining_date ? dmy(s.joining_date) : ''}</td><td>${esc(s.default_timing || '')}</td><td>${esc(staffRosters(s))}</td></tr>`).join('')}
+      </tbody></table></section>`).join('')}`;
+  closePop(); document.body.classList.add('p-staff');
+  setTimeout(() => { window.print(); document.body.classList.remove('p-staff') }, 60);
+}
+async function exportStaffXlsx() {
+  try { await loadExcel() } catch (e) { return toast(errMsg(e), { err: true }) }
+  const secs = staffSections(staffFiltered()), o = ORG();
+  const wb = new ExcelJS.Workbook();
+  const thin = { style: 'thin', color: { argb: 'FFB8C2BE' } }, B = { top: thin, left: thin, bottom: thin, right: thin };
+  const fill = hex => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex } });
+  const H = ['#', 'Name', 'Full name', 'Emp ID', 'Mobile', 'Blood group', 'Joining date', 'Usual hours', 'Duties / week', 'Roster', 'Status'];
+  const row = (s, i) => [i + 1, s.display_name, s.full_name || '', s.emp_id || '', s.mobile || '', s.blood_group || '', s.joining_date ? dmy(s.joining_date) : '', s.default_timing || '', s.duty_target ?? 6, staffRosters(s), s.active ? 'Active' : 'Inactive'];
+  const widths = [5, 18, 26, 11, 15, 11, 13, 16, 12, 26, 10];
+  // Sheet 1: by department
+  const ws = wb.addWorksheet('Staff by department', { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: .4, right: .4, top: .5, bottom: .5, header: 0, footer: 0 } } });
+  ws.columns = widths.map(w => ({ width: w }));
+  const title = (r, text, size, bold = true) => { ws.mergeCells(r, 1, r, H.length); const c = ws.getCell(r, 1); c.value = text; c.font = { size, bold }; c.alignment = { horizontal: 'center' } };
+  title(1, o.name, 16); title(2, o.address, 10, false); title(3, 'Staff List', 13);
+  ws.mergeCells(4, 1, 4, H.length); ws.getCell(4, 1).value = `Printed ${fmtDate(todayIso())}`; ws.getCell(4, 1).alignment = { horizontal: 'center' }; ws.getCell(4, 1).font = { size: 9, color: { argb: 'FF64748B' } };
+  let r = 6;
+  for (const { d, list } of secs) {
+    ws.mergeCells(r, 1, r, H.length); const t = ws.getCell(r, 1); t.value = `${d.name}  (${list.length})`; t.font = { bold: true, size: 12, color: { argb: 'FF065F46' } }; t.fill = fill('ECFDF5'); r++;
+    const hr = ws.getRow(r); hr.values = H; hr.font = { bold: true }; hr.eachCell(c => { c.fill = fill('F1F5F4'); c.border = B }); r++;
+    list.forEach((s, i) => { const x = ws.getRow(r); x.values = row(s, i); x.eachCell({ includeEmpty: true }, c => c.border = B); r++ });
+    r++;
+  }
+  // Sheet 2: one flat list (easy to sort / filter)
+  const all = wb.addWorksheet('All staff');
+  all.columns = [{ width: 18 }, ...widths.map(w => ({ width: w }))];
+  all.addRow(['Department', ...H]).font = { bold: true };
+  secs.forEach(({ d, list }) => list.forEach((s, i) => all.addRow([d.name, ...row(s, i)])));
+  all.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: H.length + 1 } };
+  all.views = [{ state: 'frozen', ySplit: 1 }];
+  const buf = await wb.xlsx.writeBuffer();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = `Staff_List_${todayIso()}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Staff list downloaded');
+}
+$('staffPrintBtn').onclick = printStaff;
+$('staffXlsBtn').onclick = exportStaffXlsx;
+
+/* One-time update: add the Histopathology staff group with the people on the Histopathology post. */
+async function addHistoDept() {
+  let done = false; try { done = localStorage.getItem('roster_fix_v3') === '1' } catch (e) { }
+  if (done || !S.admin) return false;
+  let changed = false;
+  let d = M.dept.get(HISTO_DEPT) || S.meta.departments.find(x => x.name.toLowerCase() === 'histopathology');
+  if (!d) { d = { id: HISTO_DEPT, name: 'Histopathology', title: 'Histopathology Department', sort: Math.max(0, ...S.meta.departments.map(x => x.sort ?? 0)) + 1 }; await API.upsert('roster_departments', d); changed = true }
+  const posts = new Set(S.meta.posts.filter(p => p.name.toLowerCase() === 'histopathology').map(p => p.id));
+  const raw = await API.rawVersions(), who = new Set();
+  for (const dep of S.meta.departments) { const v = inForceOf(raw, dep.id); if (!v) continue; (await API.rawVersion(v.id)).assignments.forEach(a => { if (posts.has(a.post_id)) who.add(a.staff_id) }) }
+  const mem = [...who].filter(id => !deptsOfStaff(id).has(d.id)).map(id => ({ staff_id: id, department_id: d.id }));
+  if (mem.length) { await API.upsert('roster_staff_departments', mem, 'staff_id,department_id'); changed = true }
+  try { localStorage.setItem('roster_fix_v3', '1') } catch (e) { }
+  return changed;
+}
+
 /* ====================================================================== init */
 async function init() {
   if (DEMO) {
@@ -2014,7 +2113,7 @@ async function init() {
   }
   renderAuth();
   const want = new URLSearchParams(location.search).get('dept');
-  const d = S.meta.departments.find(x => x.id === want) || S.meta.departments[0];
+  const d = S.meta.departments.find(x => x.id === want && isRosterDept(x)) || S.meta.departments.find(isRosterDept) || S.meta.departments[0];
   const t = location.hash.slice(1);
   S.tab = ['summary', 'staff', 'settings'].includes(t) ? t : 'roster';
   if (d) await selectDept(d.id); else { renderToolbar(); renderGrid() }

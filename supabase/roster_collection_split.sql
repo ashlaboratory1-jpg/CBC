@@ -5,7 +5,8 @@
 -- Departments (tabs). Laboratory moves after the collection rosters.
 insert into roster_departments (id, name, title, sort) values
   ('8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', 'Male Collection', 'Roster Of Sample Collection', 1),
-  ('96041da6-c860-579a-a476-4f8d4b8df79d', 'Female Collection', 'Roster Of Sample Collection', 2)
+  ('96041da6-c860-579a-a476-4f8d4b8df79d', 'Female Collection', 'Roster Of Sample Collection', 2),
+  ('1a327e45-8938-569d-acf1-01753228eded', 'Histopathology', 'Histopathology Department', 4)
 on conflict (id) do nothing;
 update roster_departments set sort = 3 where name = 'Laboratory' and sort = 1;
 
@@ -59,7 +60,8 @@ from (values
   ('96041da6-c860-579a-a476-4f8d4b8df79d'::uuid, 'Afsana'),
   ('96041da6-c860-579a-a476-4f8d4b8df79d'::uuid, 'Hashi'),
   ('96041da6-c860-579a-a476-4f8d4b8df79d'::uuid, 'Eshita'),
-  ('96041da6-c860-579a-a476-4f8d4b8df79d'::uuid, 'Tahmina')
+  ('96041da6-c860-579a-a476-4f8d4b8df79d'::uuid, 'Tahmina'),
+  ('1a327e45-8938-569d-acf1-01753228eded'::uuid, 'Hossain')
 ) as m(department_id, name)
 join roster_staff s on lower(s.display_name) = lower(m.name)
 on conflict do nothing;
@@ -170,5 +172,5 @@ where not exists (select 1 from roster_assignments x where x.version_id = a.vers
 select d.name, count(a.*) as assignments
 from roster_departments d join roster_versions v on v.department_id = d.id
 left join roster_assignments a on a.version_id = v.id
-where d.id in ('8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', '96041da6-c860-579a-a476-4f8d4b8df79d')
+where d.id in ('8dccd892-0bd4-5d33-a0cf-c4d6c1a27896', '96041da6-c860-579a-a476-4f8d4b8df79d', '1a327e45-8938-569d-acf1-01753228eded')
 group by d.name order by d.name;
